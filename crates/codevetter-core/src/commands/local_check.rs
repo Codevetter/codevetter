@@ -991,12 +991,9 @@ fn review_stage_from_evidence(started: Instant, evidence: Value) -> LocalCheckSt
         .get("findings")
         .and_then(Value::as_array)
         .is_some_and(|findings| {
-            findings.iter().any(|finding| {
-                matches!(
-                    finding.get("severity").and_then(Value::as_str),
-                    Some("critical" | "high")
-                )
-            })
+            findings
+                .iter()
+                .any(crate::commands::review_intent::is_actionable_review_finding)
         });
     let limitations = if readiness_complete {
         Vec::new()
@@ -1626,6 +1623,126 @@ fn elapsed_ms(started: Instant) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn review_finding(severity: &str, confidence: f64, path: &str, state: &str) -> Value {
+        serde_json::json!({
+            "severity": severity,
+            "confidence": confidence,
+            "filePath": path,
+            "qualification": { "state": state },
+        })
+    }
+
+    #[test]
+    fn qualified_confident_medium_runtime_finding_is_actionable() {
+        assert!(
+            crate::commands::review_intent::is_actionable_review_finding(&review_finding(
+                "medium",
+                1.0,
+                "src/duration.ts",
+                "qualified"
+            ))
+        );
+        assert!(
+            crate::commands::review_intent::is_actionable_review_finding(&review_finding(
+                "high",
+                0.1,
+                "a.test.ts",
+                "unqualified"
+            ))
+        );
+        assert!(
+            crate::commands::review_intent::is_actionable_review_finding(&review_finding(
+                "critical", 0.0, "", "stale"
+            ))
+        );
+    }
+
+    #[test]
+    fn shipped_code_paths_that_resemble_tests_remain_actionable() {
+        for path in [
+            "src/contest.ts",
+            "src/testing/harness.ts",
+            "crates/core/src/latest.rs",
+            "apps/macos/Sources/AttestationView.swift",
+        ] {
+            assert!(
+                crate::commands::review_intent::is_actionable_review_finding(&review_finding(
+                    "medium",
+                    0.9,
+                    path,
+                    "qualified"
+                )),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn medium_findings_stay_advisory_on_tests_low_confidence_or_unqualified_anchor() {
+        for finding in [
+            review_finding("medium", 1.0, "src/duration.test.ts", "qualified"),
+            review_finding("medium", 1.0, "tests/access.rs", "qualified"),
+            review_finding("medium", 1.0, "pkg/store_test.go", "qualified"),
+            review_finding("medium", 1.0, "web/__tests__/list.tsx", "qualified"),
+            review_finding("medium", 1.0, "__tests__/list.tsx", "qualified"),
+            review_finding("medium", 1.0, "src/commands/semantic_tests.rs", "qualified"),
+            review_finding(
+                "medium",
+                1.0,
+                "apps/macos/CodeVetterUITests/CodeVetterUITests.swift",
+                "qualified",
+            ),
+            review_finding(
+                "medium",
+                1.0,
+                "Sources/AppTests/FlowTest.swift",
+                "qualified",
+            ),
+            review_finding("medium", 1.0, "lib/parser_spec.rb", "qualified"),
+            review_finding("medium", 1.0, "   ", "qualified"),
+            review_finding("medium", 0.5, "src/duration.ts", "qualified"),
+            review_finding("medium", 1.0, "src/duration.ts", "unqualified"),
+            review_finding("low", 1.0, "src/duration.ts", "qualified"),
+            serde_json::json!({ "severity": "medium", "filePath": "src/a.ts" }),
+        ] {
+            assert!(
+                !crate::commands::review_intent::is_actionable_review_finding(&finding),
+                "{finding}"
+            );
+        }
+    }
+
+    #[test]
+    fn medium_runtime_finding_moves_completed_review_to_needs_attention() {
+        let evidence = |findings: Value| {
+            serde_json::json!({
+                "review_status": "completed",
+                "review_readiness": { "status": "ready" },
+                "findings": findings,
+            })
+        };
+        let flagged = review_stage_from_evidence(
+            Instant::now(),
+            evidence(serde_json::json!([review_finding(
+                "medium",
+                0.9,
+                "list-client.ts",
+                "qualified"
+            )])),
+        );
+        assert_eq!(flagged.status, LocalCheckStatus::NeedsAttention);
+        let advisory = review_stage_from_evidence(
+            Instant::now(),
+            evidence(serde_json::json!([review_finding(
+                "medium",
+                1.0,
+                "list-client.test.ts",
+                "qualified"
+            )])),
+        );
+        assert_eq!(advisory.status, LocalCheckStatus::Completed);
+    }
 
     #[tokio::test]
     async fn verification_learning_correctness_selection_survives_preflight_and_persistence() {

@@ -1650,7 +1650,11 @@ fn dedupe_findings(findings: Vec<Value>) -> Vec<Value> {
                     .and_then(|v| v.as_str())
                     .map(severity_rank)
                     .unwrap_or(0);
+                let confidence =
+                    |f: &Value| f.get("confidence").and_then(Value::as_f64).unwrap_or(0.0);
                 current_rank > existing_rank
+                    || (current_rank == existing_rank
+                        && confidence(&finding) > confidence(existing))
             })
             .unwrap_or(true);
         if replace {
@@ -3928,6 +3932,16 @@ mod tests {
             ),
         ]);
         assert_eq!(out.len(), 2, "two defects, two findings: {out:?}");
+    }
+
+    #[test]
+    fn exact_duplicate_keeps_the_more_confident_statement_at_equal_severity() {
+        let out = dedupe_findings(vec![
+            bench_finding("Pagination drops the requested limit", 11, "medium", 0.7),
+            bench_finding("Pagination drops the requested limit", 11, "medium", 0.95),
+        ]);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0]["confidence"].as_f64(), Some(0.95));
     }
 
     #[test]

@@ -58,6 +58,59 @@ pub struct IntentClosure {
     pub requires_human_disposition: bool,
 }
 
+/// Minimum reviewer confidence for a medium finding to require disposition.
+const MEDIUM_FINDING_ACTIONABLE_CONFIDENCE: f64 = 0.8;
+
+/// Shared actionability rule for the review intent diagnostic and the local
+/// check verdict. Critical and high findings always require disposition. A
+/// medium finding also does when it is source-qualified, confident, and
+/// anchored in shipped code: reviewers routinely rate real task violations
+/// (coercion, dropped arguments, identity loss) as medium, and treating them
+/// as advisory hid confirmed defects behind `passed_with_limits` (#458).
+/// Medium findings on test files stay advisory; they describe coverage.
+pub fn is_actionable_review_finding(finding: &Value) -> bool {
+    match finding.get("severity").and_then(Value::as_str) {
+        Some("critical" | "high") => true,
+        Some("medium") => {
+            let qualified = finding
+                .pointer("/qualification/state")
+                .and_then(Value::as_str)
+                == Some("qualified");
+            let confident = finding
+                .get("confidence")
+                .and_then(Value::as_f64)
+                .is_some_and(|confidence| confidence >= MEDIUM_FINDING_ACTIONABLE_CONFIDENCE);
+            let shipped_code = finding
+                .get("filePath")
+                .and_then(Value::as_str)
+                .is_some_and(|path| !path.trim().is_empty() && !is_test_file_path(path));
+            qualified && confident && shipped_code
+        }
+        _ => false,
+    }
+}
+
+fn is_test_file_path(path: &str) -> bool {
+    let lower = path.trim_start_matches("./").to_ascii_lowercase();
+    let mut segments = lower.split('/').collect::<Vec<_>>();
+    let name = segments.pop().unwrap_or_default();
+    let test_directory = segments.iter().any(|segment| {
+        matches!(
+            *segment,
+            "test" | "spec" | "__tests__" | "__mocks__" | "fixtures"
+        ) || segment.ends_with("tests")
+    });
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    test_directory
+        || name.contains(".test.")
+        || name.contains(".spec.")
+        || name.starts_with("test_")
+        || stem.ends_with("_test")
+        || stem.ends_with("_tests")
+        || stem.ends_with("_spec")
+        || (name.ends_with(".swift") && (stem.ends_with("tests") || stem.ends_with("test")))
+}
+
 pub fn build_review_intent_diagnostic(
     change_description: &str,
     changed_files: &[String],
@@ -69,12 +122,7 @@ pub fn build_review_intent_diagnostic(
     let intent_captured = !intent_summary.is_empty();
     let high_risk_findings = findings
         .iter()
-        .filter(|finding| {
-            matches!(
-                finding.get("severity").and_then(Value::as_str),
-                Some("critical" | "high")
-            )
-        })
+        .filter(|finding| is_actionable_review_finding(finding))
         .count();
     let passed_qa_runs = qa_runs
         .iter()
@@ -303,6 +351,34 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn qualified_medium_runtime_finding_requires_disposition_like_the_verdict() {
+        let medium = |path: &str| {
+            json!({
+                "severity": "medium",
+                "confidence": 0.9,
+                "filePath": path,
+                "qualification": {"state": "qualified"}
+            })
+        };
+        let runtime = build_review_intent_diagnostic(
+            "Forward the pagination limit",
+            &["list-client.ts".into()],
+            &[medium("list-client.ts")],
+            &[],
+            true,
+        );
+        assert_eq!(runtime.signals.high_risk_findings, 1);
+        let test_only = build_review_intent_diagnostic(
+            "Forward the pagination limit",
+            &["list-client.test.ts".into()],
+            &[medium("list-client.test.ts")],
+            &[],
+            true,
+        );
+        assert_eq!(test_only.signals.high_risk_findings, 0);
+    }
 
     #[test]
     fn failed_runtime_and_high_risk_review_block_intent_disposition() {
