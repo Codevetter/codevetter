@@ -149,7 +149,9 @@ Corpus version `0.3.1` has index identity
 `375213b44b5a7da6e8dca8c773d93e649f5f6ccb9ee63d9cfc433207009b5943`. Version `0.3.1` adds the
 `cross-tenant-admin-denied` required check to `enforce-tenant-resource-access`;
 the earlier checks accepted a fix that still let administrators cross tenants.
-The Stage 1 candidate plan remains bound to `0.3.0`.
+The Stage 1 candidate plan remains bound to `0.3.0` and fails closed against
+`0.3.1`; re-plan it with `pnpm corpus:context-plan` and the local model
+configured before any Stage 1 run.
 All 30 tasks are structurally valid and qualified:
 
 | Category | Qualified tasks |

@@ -501,6 +501,8 @@ fn javascript_runner(path: &str, content: &str) -> Result<Option<&'static str>, 
 
 fn runner_module_source<'a>(node: tree_sitter::Node<'_>, content: &'a str) -> Option<&'a str> {
     let source = match node.kind() {
+        // A type-only import erases at runtime and does not choose a runner.
+        "import_statement" if is_type_only_import(node) => return None,
         "import_statement" => node.child_by_field_name("source")?,
         "call_expression" => {
             let function = node.child_by_field_name("function")?;
@@ -525,6 +527,46 @@ fn runner_module_source<'a>(node: tree_sitter::Node<'_>, content: &'a str) -> Op
     (source.kind() == "string")
         .then(|| source.utf8_text(content.as_bytes()).ok())
         .flatten()
+}
+
+/// `import type { X } from 'm'`, or `import { type X, type Y } from 'm'` where
+/// every specifier is type-only.
+fn is_type_only_import(node: tree_sitter::Node<'_>) -> bool {
+    let mut cursor = node.walk();
+    if node
+        .children(&mut cursor)
+        .any(|child| !child.is_named() && child.kind() == "type")
+    {
+        return true;
+    }
+    let mut cursor = node.walk();
+    let Some(clause) = node
+        .named_children(&mut cursor)
+        .find(|child| child.kind() == "import_clause")
+    else {
+        return false;
+    };
+    let mut cursor = clause.walk();
+    let mut parts = clause.named_children(&mut cursor).peekable();
+    let Some(named) = parts.next().filter(|part| part.kind() == "named_imports") else {
+        return false;
+    };
+    if parts.peek().is_some() {
+        return false;
+    }
+    let mut cursor = named.walk();
+    let specifiers = named
+        .named_children(&mut cursor)
+        .filter(|child| child.kind() == "import_specifier")
+        .collect::<Vec<_>>();
+    !specifiers.is_empty()
+        && specifiers.iter().all(|specifier| {
+            let mut cursor = specifier.walk();
+            let type_only = specifier
+                .children(&mut cursor)
+                .any(|child| !child.is_named() && child.kind() == "type");
+            type_only
+        })
 }
 
 fn classify_target(
@@ -1647,6 +1689,22 @@ require(runnerName); require(`node:test`);
                 "tests/plain.test.ts",
                 "const count: number = 1;",
                 "vitest",
+            ),
+            // Type-only imports erase at runtime and keep the established selection.
+            (
+                "tests/type-only.test.ts",
+                "import type { TestContext } from 'node:test'; test('x', () => {});",
+                "vitest",
+            ),
+            (
+                "tests/inline-type-only.test.ts",
+                "import { type TestContext } from 'node:test'; test('x', () => {});",
+                "vitest",
+            ),
+            (
+                "tests/mixed.test.ts",
+                "import { test, type TestContext } from 'node:test'; test('x', () => {});",
+                "node-test",
             ),
             (
                 "tests/broken.spec.ts",

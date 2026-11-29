@@ -662,11 +662,11 @@ fn resolve_headless_cli_path() -> Result<PathBuf, String> {
 pub(crate) const RUNTIME_DIR_ENV: &str = "CODEVETTER_RUNTIME_DIR";
 const RUNTIME_UNAVAILABLE: &str = "The packaged local performance runtime is unavailable";
 
-/// Locate the packaged runtime for an executable. Checks the explicit
-/// `CODEVETTER_RUNTIME_DIR`, then the app-bundle, `resources/` and sibling
-/// layouts beside both the launcher path and its canonical target, so a
-/// symlinked launcher and a standalone install both work (#459). A copied
-/// binary with no runtime nearby fails with every location it checked.
+/// Locate the packaged runtime for an executable. Checks the app-bundle,
+/// `resources/` and sibling layouts beside the canonical executable and then
+/// beside the launcher path, so a symlinked launcher and a standalone install
+/// both work (#459). An absolute `CODEVETTER_RUNTIME_DIR` is consulted only
+/// when no installed runtime exists. Failure lists every checked location.
 pub(crate) fn resolve_packaged_cli_path(executable: &Path) -> Result<PathBuf, String> {
     resolve_packaged_cli_path_with(
         executable,
@@ -682,9 +682,6 @@ fn resolve_packaged_cli_path_with(
         .canonicalize()
         .map_err(|error| format!("Could not resolve the CodeVetter executable: {error}"))?;
     let mut candidates = Vec::new();
-    if let Some(dir) = runtime_dir.filter(|dir| !dir.as_os_str().is_empty()) {
-        candidates.push(dir.join("cli.mjs"));
-    }
     let mut directories = vec![canonical.parent().map(Path::to_path_buf)];
     if executable != canonical {
         directories.push(executable.parent().map(Path::to_path_buf));
@@ -693,6 +690,12 @@ fn resolve_packaged_cli_path_with(
         candidates.push(directory.join("../Resources/runtime-failure-capsule/cli.mjs"));
         candidates.push(directory.join("resources/runtime-failure-capsule/cli.mjs"));
         candidates.push(directory.join("runtime-failure-capsule/cli.mjs"));
+    }
+    // The override is a last resort for relocated binaries. It never shadows a
+    // runtime installed with the executable, and only an absolute directory is
+    // honored so a repository-relative value cannot select checkout code.
+    if let Some(dir) = runtime_dir.filter(|dir| dir.is_absolute()) {
+        candidates.push(dir.join("cli.mjs"));
     }
     if let Some(found) = candidates.iter().find(|candidate| candidate.is_file()) {
         return found
@@ -706,7 +709,7 @@ fn resolve_packaged_cli_path_with(
         .join(", ");
     Err(format!(
         "{RUNTIME_UNAVAILABLE}. Checked: {checked}. Install the CLI as a symlink to its \
-         packaged executable or set {RUNTIME_DIR_ENV} to the runtime-failure-capsule directory."
+         packaged executable or set {RUNTIME_DIR_ENV} to the absolute runtime-failure-capsule directory."
     ))
 }
 
@@ -916,6 +919,20 @@ mod tests {
             resolve_packaged_cli_path_with(&copied, Some(runtime.parent().unwrap().into()))
                 .unwrap(),
             runtime.canonicalize().unwrap()
+        );
+        assert!(resolve_packaged_cli_path_with(
+            &copied,
+            Some(PathBuf::from("install/bin/runtime-failure-capsule"))
+        )
+        .is_err());
+
+        let other = fixture.path().join("other-runtime");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("cli.mjs"), b"override runtime, never executed").unwrap();
+        assert_eq!(
+            resolve_packaged_cli_path_with(&executable, Some(other)).unwrap(),
+            runtime.canonicalize().unwrap(),
+            "an installed runtime must win over the override"
         );
     }
 
