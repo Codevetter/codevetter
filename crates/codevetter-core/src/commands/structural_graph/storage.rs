@@ -1,4 +1,4 @@
-use super::packed_storage::{archive_superseded_snapshot, archived_counts, load_if_archived};
+use super::packed_storage::{archived_counts, load_if_archived};
 use super::types::{
     GraphOrigin, GraphSourceAnchor, GraphTrust, StructuralCloneGroup, StructuralGraphCommunity,
     StructuralGraphCoverage, StructuralGraphDiagnostic, StructuralGraphEdge, StructuralGraphError,
@@ -344,7 +344,6 @@ pub(crate) fn persist_snapshot_with_maintenance(
         PRESENT_STATE_SNAPSHOT_RETENTION,
         PRESENT_STATE_PRUNE_BATCH,
     )
-    .and_then(|_| archive_superseded_snapshot(connection, &snapshot.repo_path))
     .and_then(|_| {
         crate::db::reclaim_free_pages(connection)
             .map_err(storage_error("reclaim structural graph database pages"))
@@ -390,10 +389,24 @@ fn prune_present_state_snapshots(
         .map_err(storage_error("prune structural graph snapshots"))
 }
 
+// Keep related queries in one SQLite snapshot while archive maintenance writes.
+fn start_snapshot_read(
+    connection: &Connection,
+) -> Result<Option<rusqlite::Transaction<'_>>, StructuralGraphError> {
+    if !connection.is_autocommit() {
+        return Ok(None);
+    }
+    connection
+        .unchecked_transaction()
+        .map(Some)
+        .map_err(storage_error("start structural graph read"))
+}
+
 pub fn load_latest_snapshot(
     connection: &Connection,
     repo_path: &str,
 ) -> Result<Option<StructuralGraphSnapshot>, StructuralGraphError> {
+    let _read = start_snapshot_read(connection)?;
     let metadata = connection
         .query_row(
             "SELECT id, repo_path, repo_head, schema_version, engine_json, cursor,
@@ -428,6 +441,7 @@ pub fn load_snapshot_by_id(
     repo_path: &str,
     snapshot_id: &str,
 ) -> Result<Option<StructuralGraphSnapshot>, StructuralGraphError> {
+    let _read = start_snapshot_read(connection)?;
     if let Some(snapshot) = load_if_archived(connection, snapshot_id, Some(repo_path))? {
         return Ok(Some(snapshot));
     }
@@ -447,6 +461,7 @@ pub fn load_search_snapshot_by_id(
     repo_path: &str,
     snapshot_id: &str,
 ) -> Result<Option<StructuralGraphSnapshot>, StructuralGraphError> {
+    let _read = start_snapshot_read(connection)?;
     if let Some(mut snapshot) = load_if_archived(connection, snapshot_id, Some(repo_path))? {
         snapshot.edges.clear();
         clear_noninteractive_payload(&mut snapshot);
@@ -468,6 +483,7 @@ pub fn load_interactive_snapshot_by_id(
     repo_path: &str,
     snapshot_id: &str,
 ) -> Result<Option<StructuralGraphSnapshot>, StructuralGraphError> {
+    let _read = start_snapshot_read(connection)?;
     if let Some(mut snapshot) = load_if_archived(connection, snapshot_id, Some(repo_path))? {
         clear_noninteractive_payload(&mut snapshot);
         return Ok(Some(snapshot));
@@ -492,6 +508,7 @@ pub fn load_traversal_edges_by_snapshot_id(
     connection: &Connection,
     snapshot_id: &str,
 ) -> Result<Vec<StructuralGraphEdge>, StructuralGraphError> {
+    let _read = start_snapshot_read(connection)?;
     if let Some(snapshot) = load_if_archived(connection, snapshot_id, None)? {
         let mut edges = snapshot.edges;
         for edge in &mut edges {
@@ -536,6 +553,7 @@ pub fn load_edges_by_ids(
     snapshot_id: &str,
     edge_ids: &[String],
 ) -> Result<Vec<StructuralGraphEdge>, StructuralGraphError> {
+    let _read = start_snapshot_read(connection)?;
     if edge_ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -858,6 +876,7 @@ pub fn list_snapshot_summaries(
     repo_path: &str,
     limit: usize,
 ) -> Result<Vec<StructuralGraphStoredSummary>, StructuralGraphError> {
+    let _read = start_snapshot_read(connection)?;
     let mut statement = connection
         .prepare(
             "SELECT s.id, s.repo_path, s.repo_head, s.schema_version, s.engine_id, s.engine_version,
@@ -938,6 +957,7 @@ pub fn load_snapshot_files(
     connection: &Connection,
     snapshot_id: &str,
 ) -> Result<Vec<StructuralGraphFileRecord>, StructuralGraphError> {
+    let _read = start_snapshot_read(connection)?;
     if let Some(snapshot) = load_if_archived(connection, snapshot_id, None)? {
         return Ok(snapshot.files);
     }
@@ -1431,6 +1451,7 @@ pub(super) fn storage_error(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::structural_graph::packed_storage::archive_superseded_snapshot;
     use crate::commands::structural_graph::types::{
         stable_graph_id, LanguageCoverage, StructuralCloneGroup, StructuralCloneRegion,
         StructuralCodeMetrics, StructuralGraphCommunity, StructuralGraphCoverage,
@@ -1440,7 +1461,10 @@ mod tests {
 
     #[test]
     fn snapshot_round_trips_through_indexed_and_packed_storage() {
-        let connection = Connection::open_in_memory().expect("memory db");
+        let temp = tempfile::tempdir().unwrap();
+        let database = temp.path().join("graph.db");
+        let connection = Connection::open(&database).expect("fixture db");
+        connection.execute_batch("PRAGMA journal_mode=WAL").unwrap();
         crate::db::schema::run_migrations(&connection).expect("migrations");
         let source = GraphSourceAnchor {
             path: "src/lib.rs".to_string(),
@@ -1612,6 +1636,7 @@ mod tests {
             )
             .unwrap();
         persist_snapshot_with_maintenance(&connection, &latest).unwrap();
+        assert!(archive_superseded_snapshot(&connection, "/repo").is_err());
         assert_eq!(
             list_snapshot_summaries(&connection, "/repo", 2).unwrap()[1],
             summary
@@ -1626,7 +1651,21 @@ mod tests {
         connection
             .execute_batch("DROP TRIGGER reject_archive_delete")
             .unwrap();
-        archive_superseded_snapshot(&connection, "/repo").unwrap();
+        let writer = Connection::open(&database).expect("separate archive writer");
+        {
+            let _read = start_snapshot_read(&connection).unwrap();
+            assert!(load_if_archived(&connection, &snapshot.id, None)
+                .unwrap()
+                .is_none());
+            archive_superseded_snapshot(&writer, "/repo").unwrap();
+            assert!(load_if_archived(&connection, &snapshot.id, None)
+                .unwrap()
+                .is_none());
+            assert_eq!(
+                load_snapshot_by_id(&connection, "/repo", &snapshot.id).unwrap(),
+                Some(snapshot.clone())
+            );
+        }
 
         assert_eq!(
             load_latest_snapshot(&connection, "/repo").unwrap(),

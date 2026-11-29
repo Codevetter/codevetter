@@ -1,7 +1,9 @@
-use std::io::{Read, Write};
+use std::io::{BufReader, BufWriter, Read, Write};
+use std::time::Duration;
 
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use tokio::sync::Semaphore;
 
 use super::storage::{clear_snapshot_rows, load_snapshot_by_id, storage_error};
 use super::types::{
@@ -10,6 +12,8 @@ use super::types::{
 
 const ENCODING: &str = "zlib-json-v1";
 const MAX_UNCOMPRESSED_BYTES: usize = 256 * 1024 * 1024;
+const CODEC_BUFFER_BYTES: usize = 64 * 1024;
+static ARCHIVE_WORKER: Semaphore = Semaphore::const_new(1);
 
 struct BoundedEncoder {
     encoder: ZlibEncoder<Vec<u8>>,
@@ -31,6 +35,29 @@ impl Write for BoundedEncoder {
     fn flush(&mut self) -> std::io::Result<()> {
         self.encoder.flush()
     }
+}
+
+pub(super) fn schedule_archive(database_path: String, repo_path: String) {
+    let Ok(permit) = ARCHIVE_WORKER.try_acquire() else {
+        return;
+    };
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        if let Err(error) = archive_in_background(&database_path, &repo_path) {
+            log::warn!("Structural graph archiving deferred: {error}");
+        }
+    });
+}
+
+fn archive_in_background(database_path: &str, repo_path: &str) -> Result<(), StructuralGraphError> {
+    let connection = Connection::open_with_flags(database_path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(storage_error("open structural graph archive connection"))?;
+    connection
+        .busy_timeout(Duration::from_millis(500))
+        .map_err(storage_error("set structural graph archive lock timeout"))?;
+    archive_superseded_snapshot(&connection, repo_path)?;
+    crate::db::reclaim_free_pages(&connection)
+        .map_err(storage_error("reclaim archived structural graph pages"))
 }
 
 pub(super) fn archive_superseded_snapshot(
@@ -80,11 +107,17 @@ fn store_archive(
     connection: &Connection,
     snapshot: &StructuralGraphSnapshot,
 ) -> Result<(), StructuralGraphError> {
-    let mut writer = BoundedEncoder {
-        encoder: ZlibEncoder::new(Vec::new(), Compression::new(4)),
-        bytes_written: 0,
-    };
+    let mut writer = BufWriter::with_capacity(
+        CODEC_BUFFER_BYTES,
+        BoundedEncoder {
+            encoder: ZlibEncoder::new(Vec::new(), Compression::new(4)),
+            bytes_written: 0,
+        },
+    );
     serde_json::to_writer(&mut writer, snapshot).map_err(|error| archive_error("encode", error))?;
+    let writer = writer
+        .into_inner()
+        .map_err(|error| archive_error("flush", error.into_error()))?;
     let payload = writer
         .encoder
         .finish()
@@ -147,10 +180,13 @@ pub(super) fn load_if_archived(
     if encoding != ENCODING {
         return Err(archive_error("decode", "unsupported encoding"));
     }
-    let mut decoder = ZlibDecoder::new(payload.as_slice()).take(declared_size as u64 + 1);
+    let mut decoder = BufReader::with_capacity(
+        CODEC_BUFFER_BYTES,
+        ZlibDecoder::new(payload.as_slice()).take(declared_size as u64 + 1),
+    );
     let snapshot: StructuralGraphSnapshot =
         serde_json::from_reader(&mut decoder).map_err(|error| archive_error("decode", error))?;
-    if decoder.limit() != 1 || snapshot.id != snapshot_id || snapshot.repo_path != owner {
+    if decoder.get_ref().limit() != 1 || snapshot.id != snapshot_id || snapshot.repo_path != owner {
         return Err(archive_error("decode", "size or identity mismatch"));
     }
     if snapshot.schema_version != STRUCTURAL_GRAPH_SCHEMA_VERSION {
