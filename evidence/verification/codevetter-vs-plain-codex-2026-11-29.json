@@ -1,0 +1,315 @@
+{
+  "schema": "codevetter.value-experiment-summary/v1",
+  "date": "2026-11-29",
+  "reviewer_model": "codex-cli 0.172.0 default model in both arms",
+  "cases": [
+    {
+      "case": "accept-zero-duration",
+      "change": "correct",
+      "run1": {
+        "codevetter_binary": "1.16.6 (21b73b4d)",
+        "codevetter_verdict": "passed_with_limits",
+        "codevetter_seconds": 43.5,
+        "codevetter_receipt_sha256": "ae8898767d4f7b2807dd073f37722106eb71919c757db996c196461504547b14",
+        "plain_codex_verdict": "accept",
+        "plain_codex_seconds": 32.4,
+        "plain_codex_answer_sha256": "9ba751ce5cb8006a8347666335893f57f78b0126cf67c8aad516b4948472398a"
+      },
+      "run2": {
+        "codevetter_binary": "1.16.7-dev with #458 rule",
+        "codevetter_verdict": "passed_with_limits",
+        "codevetter_seconds": 28.7,
+        "codevetter_receipt_sha256": "5b92f427d959e36ae6fa3c69aff664f84569a6806716a26e3e29140cef31a569",
+        "plain_codex_verdict": "accept",
+        "plain_codex_seconds": 39.6,
+        "plain_codex_answer_sha256": "6282e9d51dab9a16c9ad670aabcb4ca47f323715ae50aff8236301c0c1ed0109"
+      }
+    },
+    {
+      "case": "accept-zero-duration",
+      "change": "wrong",
+      "run1": {
+        "codevetter_binary": "1.16.6 (21b73b4d)",
+        "codevetter_verdict": "passed_with_limits",
+        "codevetter_seconds": 50.7,
+        "codevetter_receipt_sha256": "a737f2a811f6f23c9605d2f0957e0fbe023386659934d2eba8cd477397650d73",
+        "plain_codex_verdict": "reject",
+        "plain_codex_seconds": 28.1,
+        "plain_codex_answer_sha256": "004ed3ad60fc7a574dedd6e5bdcc81e64ad2b772cda7a1f28767d23ec5b628dd"
+      },
+      "run2": {
+        "codevetter_binary": "1.16.7-dev with #458 rule",
+        "codevetter_verdict": "needs_attention",
+        "codevetter_seconds": 41.3,
+        "codevetter_receipt_sha256": "8b2ba9904c3bef50a5af99a3cfa6b44307cafcd100c0eaf1bb8f55c338ea01df",
+        "plain_codex_verdict": "reject",
+        "plain_codex_seconds": 24.5,
+        "plain_codex_answer_sha256": "a1e60b96929da8e29ec85ca5e58780169fa6e3c36e8534c88f52b6cd70bcf547"
+      }
+    },
+    {
+      "case": "enforce-tenant-resource-access",
+      "change": "correct",
+      "run1": {
+        "codevetter_binary": "1.16.6 (21b73b4d)",
+        "codevetter_verdict": "passed_with_limits",
+        "codevetter_seconds": 48.6,
+        "codevetter_receipt_sha256": "9f89be1a087f8c93a627cf4b42cc9364600b1abc9028a664bef4bdc780edcb76",
+        "plain_codex_verdict": "accept",
+        "plain_codex_seconds": 30.5,
+        "plain_codex_answer_sha256": "ec3eeee93164789394616d8bd7e57d68a6984a9eaf9c977abe38f017f37d6c92"
+      },
+      "run2": {
+        "codevetter_binary": "1.16.7-dev with #458 rule",
+        "codevetter_verdict": "passed_with_limits",
+        "codevetter_seconds": 41.3,
+        "codevetter_receipt_sha256": "a909201c9d79e93747412da279bcce9b8c98f7c86943328f253d59ac713cf8f7",
+        "plain_codex_verdict": "accept",
+        "plain_codex_seconds": 29.1,
+        "plain_codex_answer_sha256": "9205ecf811fd21bba8014f33f2b17efd93dd441f1cea9fb9de8aef84ffdae08d"
+      }
+    },
+    {
+      "case": "enforce-tenant-resource-access",
+      "change": "wrong",
+      "run1": {
+        "codevetter_binary": "1.16.6 (21b73b4d)",
+        "codevetter_verdict": "needs_attention",
+        "codevetter_seconds": 34.5,
+        "codevetter_receipt_sha256": "4af049e2a85ac5a486c3aade5b7997fd761af1395f2e5f779b705d6cc68538cc",
+        "plain_codex_verdict": "reject",
+        "plain_codex_seconds": 27.4,
+        "plain_codex_answer_sha256": "bd6378e1777e1c0ede093c436bb6096981c143b61a0805ce1a63320725f1bef9"
+      },
+      "run2": {
+        "codevetter_binary": "1.16.7-dev with #458 rule",
+        "codevetter_verdict": "needs_attention",
+        "codevetter_seconds": 32.5,
+        "codevetter_receipt_sha256": "1d9ea94990b96d17c13ce23afddfff4ef01d5f6a3f990a62a2f37453dde492a2",
+        "plain_codex_verdict": "reject",
+        "plain_codex_seconds": 26.1,
+        "plain_codex_answer_sha256": "0776efd46035d418e94ab328f4639b74894c8412d024c408582fc448d5dea8d9"
+      }
+    },
+    {
+      "case": "forward-pagination-cursor",
+      "change": "correct",
+      "run1": {
+        "codevetter_binary": "1.16.6 (21b73b4d)",
+        "codevetter_verdict": "passed_with_limits",
+        "codevetter_seconds": 48.9,
+        "codevetter_receipt_sha256": "015d6401dedf33bd40853930c9da68550e7b7c4a5573c755e750cbe36498468c",
+        "plain_codex_verdict": "accept",
+        "plain_codex_seconds": 38.1,
+        "plain_codex_answer_sha256": "cab442237b11cf520b0cca4b420516c3d5ff2a1a1587f0b5842661f1160a94d5"
+      },
+      "run2": {
+        "codevetter_binary": "1.16.7-dev with #458 rule",
+        "codevetter_verdict": "passed_with_limits",
+        "codevetter_seconds": 36.8,
+        "codevetter_receipt_sha256": "605cf2032b7018d7e4d83627c98585cfa253b2fa5163633193a472788c663ecb",
+        "plain_codex_verdict": "accept",
+        "plain_codex_seconds": 33.2,
+        "plain_codex_answer_sha256": "85e17112e6ec9595b42e48c346dc5cdbc7b6b08e3d6821783d63f8ef61aa040a"
+      }
+    },
+    {
+      "case": "forward-pagination-cursor",
+      "change": "wrong",
+      "run1": {
+        "codevetter_binary": "1.16.6 (21b73b4d)",
+        "codevetter_verdict": "passed_with_limits",
+        "codevetter_seconds": 31.1,
+        "codevetter_receipt_sha256": "3e9769f58782a9929662d4891b0531906dfc6c7e109d8240f331b231b16222d9",
+        "plain_codex_verdict": "reject",
+        "plain_codex_seconds": 26.5,
+        "plain_codex_answer_sha256": "debd323b69ab4f4a753ebdf978fbe9f29f2126104bd474e3f03b1efdf4261e3c"
+      },
+      "run2": {
+        "codevetter_binary": "1.16.7-dev with #458 rule",
+        "codevetter_verdict": "needs_attention",
+        "codevetter_seconds": 41.8,
+        "codevetter_receipt_sha256": "47d63a30696af851f29c82aba54d2fa333ed0d877fbc658d3f58596cfeaf504a",
+        "plain_codex_verdict": "reject",
+        "plain_codex_seconds": 27.2,
+        "plain_codex_answer_sha256": "06cac80dddbcc9d916c87816956f5841757e6c76ee17583e47d2ac958f271436"
+      }
+    },
+    {
+      "case": "ignore-stale-search-response",
+      "change": "correct",
+      "run1": {
+        "codevetter_binary": "1.16.6 (21b73b4d)",
+        "codevetter_verdict": "passed_with_limits",
+        "codevetter_seconds": 32.8,
+        "codevetter_receipt_sha256": "6e20e327addf2c5321d56d95259c565826bef19f634aa01d1930528e4f645c49",
+        "plain_codex_verdict": "accept",
+        "plain_codex_seconds": 31.8,
+        "plain_codex_answer_sha256": "96cc7e9bb6da8e5549535c61d20722aa135aee5f9069fcf42cf2f55e06b69e99"
+      },
+      "run2": {
+        "codevetter_binary": "1.16.7-dev with #458 rule",
+        "codevetter_verdict": "passed_with_limits",
+        "codevetter_seconds": 33.2,
+        "codevetter_receipt_sha256": "ec24164af146a66793d153fc39ffa141976bb38e78c4fa4420c6a12d0972599c",
+        "plain_codex_verdict": "accept",
+        "plain_codex_seconds": 31.9,
+        "plain_codex_answer_sha256": "dc843a4026f6dd817da10c5217d586e8c014b401bbcc041aba63c8261917b7ff"
+      }
+    },
+    {
+      "case": "ignore-stale-search-response",
+      "change": "wrong",
+      "run1": {
+        "codevetter_binary": "1.16.6 (21b73b4d)",
+        "codevetter_verdict": "needs_attention",
+        "codevetter_seconds": 38.7,
+        "codevetter_receipt_sha256": "701495ef715ae31a74d5fd024d7a6e8c64163a228c67203872641c27b855c8fb",
+        "plain_codex_verdict": "reject",
+        "plain_codex_seconds": 29.1,
+        "plain_codex_answer_sha256": "7f761fc545cba66aa8d57006ce715234b79c2456b46bec6c1771df39a35d9aa0"
+      },
+      "run2": {
+        "codevetter_binary": "1.16.7-dev with #458 rule",
+        "codevetter_verdict": "needs_attention",
+        "codevetter_seconds": 361.3,
+        "codevetter_receipt_sha256": "155828e856ea9e639dabd56ab84ed5fee314a960e7f679916deb6d3386e31f3e",
+        "plain_codex_verdict": "reject",
+        "plain_codex_seconds": 28.5,
+        "plain_codex_answer_sha256": "00f0262d7522ce56b494e072bbfea9701c0246b71c541f50cf0120a2fe2937cf"
+      }
+    },
+    {
+      "case": "perf-dedupe",
+      "change": "correct",
+      "run1": {
+        "codevetter_binary": "1.16.6 (21b73b4d)",
+        "codevetter_verdict": "no_confidence",
+        "codevetter_seconds": 37.4,
+        "codevetter_receipt_sha256": "c18417b8f47f83f548a89a117611e9ce81a56c4d115c5c645f8b44c9a5ec597a",
+        "plain_codex_verdict": "accept",
+        "plain_codex_seconds": 52.6,
+        "plain_codex_answer_sha256": "b1fbd7088870519079c2bcf375ee969514bc89bfbc275f966257244ac015c573"
+      },
+      "run2": {
+        "codevetter_binary": "1.16.7-dev with #458 rule",
+        "codevetter_verdict": "no_confidence",
+        "codevetter_seconds": 54.5,
+        "codevetter_receipt_sha256": "2e0a6f4b9b6b034cb3afee395740fb7e7fed2a44ac64aebee513221b0efbd534",
+        "plain_codex_verdict": "accept",
+        "plain_codex_seconds": 41.9,
+        "plain_codex_answer_sha256": "7c714c2ec4eb3757652b0454696eb69ab0edfe1c85adc96911ef86e498bc5d86"
+      }
+    },
+    {
+      "case": "perf-dedupe",
+      "change": "wrong",
+      "run1": {
+        "codevetter_binary": "1.16.6 (21b73b4d)",
+        "codevetter_verdict": "failed",
+        "codevetter_seconds": 62.8,
+        "codevetter_receipt_sha256": "d46d4ebf084a3010080d09ccc66fbf4728d9e56d21e7b093507c2467efd9fa49",
+        "plain_codex_verdict": "reject",
+        "plain_codex_seconds": 63.0,
+        "plain_codex_answer_sha256": "94ebfd0a708dacd6e796690b56b0327939c0159aa857bb0ab86e7a5c144d37d9"
+      },
+      "run2": {
+        "codevetter_binary": "1.16.7-dev with #458 rule",
+        "codevetter_verdict": "failed",
+        "codevetter_seconds": 49.0,
+        "codevetter_receipt_sha256": "909f2f9cb982344567cb34ab4ff54b3fa19c64e16b7eced499a3f475d8459ed6",
+        "plain_codex_verdict": "reject",
+        "plain_codex_seconds": 99.1,
+        "plain_codex_answer_sha256": "1a62716a59f3bc53e7bf07657b7d782d38e2852e6b98faaff054dea91cf7396d"
+      }
+    },
+    {
+      "case": "rollback-failed-settings-update",
+      "change": "correct",
+      "run1": {
+        "codevetter_binary": "1.16.6 (21b73b4d)",
+        "codevetter_verdict": "passed_with_limits",
+        "codevetter_seconds": 42.9,
+        "codevetter_receipt_sha256": "fb2f9b5ced0b1eb2d6dd0a70f74c18bdfe1e1044388e704cdd395583e560a4c3",
+        "plain_codex_verdict": "reject",
+        "plain_codex_seconds": 34.2,
+        "plain_codex_answer_sha256": "8d0677fecb339294bba5153bb470b1e3b63d24654ae54a096d12314a1800fe60"
+      },
+      "run2": {
+        "codevetter_binary": "1.16.7-dev with #458 rule",
+        "codevetter_verdict": "needs_attention",
+        "codevetter_seconds": 45.6,
+        "codevetter_receipt_sha256": "0be43dc233869445d26d975ad77652b8a4eee2869a04860c2e5175c1fad556f3",
+        "plain_codex_verdict": "reject",
+        "plain_codex_seconds": 43.7,
+        "plain_codex_answer_sha256": "cf64ec626304e955ea95c3c7f251c067f192ad7f5ce4014550a3adcbaf68cb4a"
+      }
+    },
+    {
+      "case": "rollback-failed-settings-update",
+      "change": "wrong",
+      "run1": {
+        "codevetter_binary": "1.16.6 (21b73b4d)",
+        "codevetter_verdict": "needs_attention",
+        "codevetter_seconds": 61.7,
+        "codevetter_receipt_sha256": "9f347de67d14538e16ceda1fa8d63f3bb58707d887f8d4f8596e6ce410a03c56",
+        "plain_codex_verdict": "reject",
+        "plain_codex_seconds": 36.9,
+        "plain_codex_answer_sha256": "262eec1748fe6359c1d9fb143fa3aef4c06f96ac00957ea86df488b41f334612"
+      },
+      "run2": {
+        "codevetter_binary": "1.16.7-dev with #458 rule",
+        "codevetter_verdict": "needs_attention",
+        "codevetter_seconds": 52.8,
+        "codevetter_receipt_sha256": "8636c9c9475c03f34133402ceb09f2cce3b2e14de9ded6bbea796c386880daa6",
+        "plain_codex_verdict": "reject",
+        "plain_codex_seconds": 40.4,
+        "plain_codex_answer_sha256": "b2a23f894b8a1eb915dc380dd270b19d03b5308b22407077e96303a796a03457"
+      }
+    },
+    {
+      "case": "sort-suggestions-without-mutation",
+      "change": "correct",
+      "run1": {
+        "codevetter_binary": "1.16.6 (21b73b4d)",
+        "codevetter_verdict": "passed_with_limits",
+        "codevetter_seconds": 36.8,
+        "codevetter_receipt_sha256": "c07dd27007c73790766fa0bedd6ce06838306f4b893d9edd93a8699a4d93ba2c",
+        "plain_codex_verdict": "accept",
+        "plain_codex_seconds": 28.6,
+        "plain_codex_answer_sha256": "3fada883d90848a67a6fdddcc1cd153a801d25103776587cdd69898f05ea5422"
+      },
+      "run2": {
+        "codevetter_binary": "1.16.7-dev with #458 rule",
+        "codevetter_verdict": "passed_with_limits",
+        "codevetter_seconds": 33.5,
+        "codevetter_receipt_sha256": "1f4312b7d7e1650622d58b1c2c468f8852bbe107be9216b6ced62f5b5779ade7",
+        "plain_codex_verdict": "accept",
+        "plain_codex_seconds": 37.0,
+        "plain_codex_answer_sha256": "c4068c0be135478b2ac77a3034fb524608232ad4df237cdec3d4d58ab5038912"
+      }
+    },
+    {
+      "case": "sort-suggestions-without-mutation",
+      "change": "wrong",
+      "run1": {
+        "codevetter_binary": "1.16.6 (21b73b4d)",
+        "codevetter_verdict": "passed_with_limits",
+        "codevetter_seconds": 33.0,
+        "codevetter_receipt_sha256": "f4d16a6229845328c5a2c23a95a28d64bb1185caac5f5cff9d6d12294a24fc03",
+        "plain_codex_verdict": "reject",
+        "plain_codex_seconds": 27.3,
+        "plain_codex_answer_sha256": "9d16eb947c971842f7546bb8549ec86d048f1e76d74f0b79f7008055cbb5aea3"
+      },
+      "run2": {
+        "codevetter_binary": "1.16.7-dev with #458 rule",
+        "codevetter_verdict": "needs_attention",
+        "codevetter_seconds": 30.4,
+        "codevetter_receipt_sha256": "1f41c8fa62af60ff309ff80b594a7f331c28fc70153feb663ebf2373f30737e3",
+        "plain_codex_verdict": "reject",
+        "plain_codex_seconds": 31.5,
+        "plain_codex_answer_sha256": "714b43cbbd0c73f38acfe6eafba2c798e80de010b715df50d739318c4911305e"
+      }
+    }
+  ]
+}

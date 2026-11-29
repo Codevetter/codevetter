@@ -97,6 +97,18 @@ removed without discarding otherwise valid evidence. Qualification diagnostics
 and rejected/stale/unresolved counts stay in the manifest so the UI cannot turn
 partial evidence into full confidence.
 
+## Actionable findings
+
+`codevetter check` moves a completed review to `needs_attention` when any
+finding is actionable. Critical and high findings always are. A medium finding
+is actionable when it is `qualified`, has confidence of at least 0.8, and is
+anchored outside test files. Reviewers often rate real task violations as
+medium, and treating those as advisory let confirmed defects end as
+`passed_with_limits` ([#458](https://github.com/Codevetter/codevetter/issues/458)).
+The review intent diagnostic uses the same rule
+(`review_intent::is_actionable_review_finding`). Medium findings in tests and
+all low findings stay advisory.
+
 ## External collector boundary
 
 The unreleased `codevetter collect` path resolves the same exact clean Git

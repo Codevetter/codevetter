@@ -87,6 +87,15 @@ Internal (fleet):
 
 ## Timeline
 
+- **2026-11-29 — Verdict and runtime fixes from a controlled value test:** on
+  14 seeded corpus changes, `check` named every defect but its verdict passed
+  3/7 wrong changes, because only critical/high findings were actionable.
+  Plain Codex rejected all 7. Qualified medium findings (confidence ≥0.8) in
+  shipped code are now actionable (#458), and `check` matches but does not
+  beat plain Codex (7/7). The same work fixed runtime resolution for copied or
+  symlinked CLI launchers (#459) and `node:test` discovery in TypeScript
+  (#460), and added a cross-tenant administrator check in corpus 0.3.1.
+  [Evidence](evidence/verification/codevetter-vs-plain-codex-2026-11-29.md).
 - **2026-09-06 — One version, enforced in both pipelines:** `MARKETING_VERSION`
   in `Shared.xcconfig` is now the single source of truth. `pnpm version:sync`
   derives `CURRENT_PROJECT_VERSION`, the three crate versions, the `=<version>`

@@ -274,6 +274,9 @@ independent productivity remains unknown. Offscreen renders are not native
 interaction evidence.
 Current value evidence and limits are recorded in the
 [value baseline](https://github.com/Codevetter/codevetter/blob/main/evidence/verification/codevetter-value-baseline-2026-10-02.md).
+The [2026-11-29 controlled comparison](https://github.com/Codevetter/codevetter/blob/main/evidence/verification/codevetter-vs-plain-codex-2026-11-29.md)
+found that `check` matched, but did not beat, a plain Codex review on 14 seeded
+changes after the medium-finding verdict fix.
 The completed [Fleet performance trial](https://github.com/Codevetter/codevetter/blob/main/evidence/performance/fleet-performance-skill-trial-2026-10-02.md)
 records all 43 project outcomes, including blockers and a disputed source
 recommendation. The [testing-speed study](https://github.com/Codevetter/codevetter/blob/main/evidence/performance/testing-speed-study-2026-10-02.md)
