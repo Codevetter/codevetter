@@ -16,7 +16,7 @@ import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { buildAgentPlugin, runtimeFiles } from './build-agent-plugin.mjs';
+import { buildAgentPlugin, pluginAssets, runtimeFiles } from './build-agent-plugin.mjs';
 
 const source = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 function fixture(t) {
@@ -28,13 +28,16 @@ function fixture(t) {
 test('relocated package boots its MCP server and has byte-identical allowlisted sources', (t) => {
   const root = fixture(t);
   const built = buildAgentPlugin({ output: join(root, 'market') });
-  assert.equal(built.receipt.file_count, runtimeFiles.length + 4);
+  assert.equal(
+    built.receipt.file_count,
+    runtimeFiles.length + 6 + Object.keys(pluginAssets).length
+  );
   for (const entry of built.receipt.files) {
     const bytes = readFileSync(join(built.plugin, entry.path));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), entry.sha256);
-    const original = runtimeFiles.includes(entry.path)
-      ? entry.path
-      : `plugins/codevetter/${entry.path}`;
+    const original =
+      pluginAssets[entry.path] ??
+      (runtimeFiles.includes(entry.path) ? entry.path : `plugins/codevetter/${entry.path}`);
     assert.deepEqual(bytes, readFileSync(join(source, original)));
     if (entry.path.endsWith('.md')) {
       for (const match of bytes.toString().matchAll(/\]\(([^)]+)\)/g)) {
@@ -44,6 +47,9 @@ test('relocated package boots its MCP server and has byte-identical allowlisted 
     }
   }
   const manifest = JSON.parse(readFileSync(join(built.plugin, '.codex-plugin/plugin.json')));
+  const claudeManifest = JSON.parse(readFileSync(join(built.plugin, '.claude-plugin/plugin.json')));
+  assert.equal(claudeManifest.name, manifest.name);
+  assert.equal(claudeManifest.version, manifest.version);
   const servers = JSON.parse(readFileSync(join(built.plugin, manifest.mcpServers)));
   const launch = servers.mcpServers.codevetter;
   const requests = [
