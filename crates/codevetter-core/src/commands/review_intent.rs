@@ -107,13 +107,18 @@ fn is_test_file_path(path: &str) -> bool {
         matches!(
             lower.as_str(),
             "test" | "tests" | "spec" | "__tests__" | "__mocks__" | "fixtures"
-        ) || ["_tests", "-tests", ".tests"]
-            .into_iter()
-            .any(|suffix| lower.ends_with(suffix))
-            || matches!(
-                lower.rsplit(['.', '-', '_']).next(),
-                Some("unittests" | "integrationtests" | "e2etests" | "functionaltests" | "uitests")
-            )
+        ) || [
+            "_tests",
+            "-tests",
+            ".tests",
+            "unittests",
+            "integrationtests",
+            "e2etests",
+            "functionaltests",
+            "uitests",
+        ]
+        .into_iter()
+        .any(|suffix| lower.ends_with(suffix))
             || (swift_test_target
                 && ((Some(segment) == root_directory && segment.ends_with("Tests"))
                     || (lower == "qa" && (stem.ends_with("test") || stem.ends_with("tests")))))
