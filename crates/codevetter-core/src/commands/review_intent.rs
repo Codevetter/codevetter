@@ -92,21 +92,16 @@ pub fn is_actionable_review_finding(finding: &Value) -> bool {
 }
 
 fn is_test_file_path(path: &str) -> bool {
-    let mut segments = path.trim_start_matches("./").rsplit('/');
+    let mut segments = path.trim_start_matches("./").rsplit('/').peekable();
     let file_name = segments.next().unwrap_or_default();
     let name = file_name.to_ascii_lowercase();
-    // Xcode test targets can be nested in a monorepo. Inside a source tree,
-    // a generic Tests suffix may instead name a shipped feature.
-    let swift_test_target = name.ends_with(".swift")
-        && !path
-            .split('/')
-            .any(|part| matches!(part, "Sources" | "Features"));
+    let is_swift = name.ends_with(".swift");
     let stem = name
         .rsplit_once('.')
         .map_or(name.as_str(), |(stem, _)| stem);
-    let test_directory = segments.any(|segment| {
+    while let Some(segment) = segments.next() {
         let lower = segment.to_ascii_lowercase();
-        matches!(
+        let conventional_test_directory = matches!(
             lower.as_str(),
             "test" | "tests" | "spec" | "__tests__" | "__mocks__" | "fixtures"
         ) || [
@@ -120,13 +115,18 @@ fn is_test_file_path(path: &str) -> bool {
             "uitests",
         ]
         .into_iter()
-        .any(|suffix| lower.ends_with(suffix))
-            || (swift_test_target
-                && (segment.ends_with("Tests")
-                    || (lower == "qa" && (stem.ends_with("test") || stem.ends_with("tests")))))
-    });
-    test_directory
-        || matches!(name.as_str(), "tests.rs" | "tests.py" | "conftest.py")
+        .any(|suffix| lower.ends_with(suffix));
+        if conventional_test_directory {
+            return true;
+        }
+        if is_swift
+            && (is_xcode_test_target(segment, segments.peek().copied())
+                || (lower == "qa" && (stem.ends_with("test") || stem.ends_with("tests"))))
+        {
+            return true;
+        }
+    }
+    matches!(name.as_str(), "tests.rs" | "tests.py" | "conftest.py")
         || name.contains(".test.")
         || name.contains(".spec.")
         || name.contains(".cy.")
@@ -135,6 +135,21 @@ fn is_test_file_path(path: &str) -> bool {
         || stem.ends_with("_test")
         || stem.ends_with("_tests")
         || stem.ends_with("_spec")
+}
+
+fn is_xcode_test_target(directory: &str, parent: Option<&str>) -> bool {
+    let Some(target) = directory.strip_suffix("Tests") else {
+        return false;
+    };
+    // Xcode target folders commonly sit at the project root, under an Apple
+    // platform directory, or inside a folder named after the app target.
+    parent.is_none_or(|parent| {
+        target == parent
+            || matches!(
+                parent.to_ascii_lowercase().as_str(),
+                "ios" | "macos" | "tvos" | "watchos" | "visionos" | "xcode"
+            )
+    })
 }
 
 pub fn build_review_intent_diagnostic(
