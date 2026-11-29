@@ -47,13 +47,20 @@ fn focused_review_executes_correctness_skips_measurement_and_blocks_recursive_re
 
     // A local fixture executor verifies the worker role without any provider call.
     let calls = root.path().join("provider-calls");
-    let fake = bin.join("claude");
+    let fake = bin.join("codex");
     std::fs::write(&fake, r#"#!/bin/sh
 [ "$CODEVETTER_REVIEWER" = "1" ] || exit 19
 printf 'called\n' >> "$CODEVETTER_TEST_CALLS"
 printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","talk":{"files_read":["source.mjs"],"files_modified":[],"actions_summary":"Read fixture","unfinished_work":null,"key_decisions":"No defects","recommended_next_steps":"None"}}'
 "#).unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let unexpected = bin.join("claude");
+    std::fs::write(
+        &unexpected,
+        "#!/bin/sh\nprintf 'unexpected Claude invocation\\n' >&2\nexit 21\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&unexpected, std::fs::Permissions::from_mode(0o755)).unwrap();
     let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     )))
@@ -78,8 +85,6 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
                 "--test-target",
                 "test/source.test.mjs",
                 "--skip-performance",
-                "--agent",
-                "claude",
                 "--json",
             ]);
         cmd
@@ -94,6 +99,7 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
     let receipt: Value = serde_json::from_slice(&output.stdout).expect("canonical receipt");
     assert_eq!(receipt["verdict"], "passed_with_limits");
     assert_eq!(receipt["stages"]["correctness"]["status"], "passed");
+    assert_eq!(receipt["stages"]["review"]["evidence"]["agent"], "codex");
     assert_eq!(receipt["stages"]["performance"]["status"], "skipped");
     assert_eq!(receipt["stages"]["optimization"]["status"], "skipped");
     assert!(receipt["stages"]["performance"]["target"].is_null());
@@ -122,7 +128,7 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
             "--finding",
             "fixture-finding",
             "--agent",
-            "claude",
+            "codex",
             "--confirm-run",
             "--json",
         ])
