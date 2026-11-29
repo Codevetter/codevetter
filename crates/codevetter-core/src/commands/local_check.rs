@@ -1395,6 +1395,16 @@ pub async fn rerun_fix_correctness(
     timeout_ms: u64,
 ) -> LocalCheckStage {
     let started = Instant::now();
+    let repo_path = match repo_path.canonicalize() {
+        Ok(path) => path,
+        Err(error) => {
+            return no_confidence_stage(
+                started,
+                source.stages.correctness.target.clone(),
+                format!("The isolated fix checkout is unavailable: {error}"),
+            );
+        }
+    };
     let mut independent = Vec::new();
     for original in source
         .independent_correctness
@@ -1418,10 +1428,10 @@ pub async fn rerun_fix_correctness(
             target: target.clone(),
             base_blob: original.base_blob.clone(),
         };
-        independent.push(run_independent_correctness(repo_path, test, timeout_ms).await);
+        independent.push(run_independent_correctness(&repo_path, test, timeout_ms).await);
     }
     let mut primary = run_runtime_stage(
-        repo_path,
+        &repo_path,
         "run",
         source.stages.correctness.target.clone(),
         2,
