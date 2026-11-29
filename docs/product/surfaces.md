@@ -66,6 +66,8 @@ from one of these tests fails correctness even if the primary test passes.
 Preflight lists the additional targets, and the saved receipt retains each
 base blob, runtime result, and duration in `independent_correctness`. Tests
 that do not produce a completed test result are reported as unverified.
+These runs establish behavior on the candidate checkout. Attribution to a
+regression requires evidence from the base checkout.
 Requirement coverage still uses the primary test selected for the spec.
 Isolated fix attempts rerun the recorded primary and completed base-revision
 tests before reporting a fix.

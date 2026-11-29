@@ -279,7 +279,9 @@ fn collect_evidence(receipt: &Value, review_evidence: &Value) -> Vec<FixPacketEv
         .filter_map(|stage| Some((stage, receipt.get("stages")?.get(stage)?)));
     let independent = receipt
         .get("independent_correctness")
-        .and_then(Value::as_array)
+        .and_then(Value::as_array);
+    let has_independent = independent.is_some_and(|tests| !tests.is_empty());
+    let independent = independent
         .into_iter()
         .flatten()
         .take(2)
@@ -287,13 +289,17 @@ fn collect_evidence(receipt: &Value, review_evidence: &Value) -> Vec<FixPacketEv
     for (stage, value) in stages.chain(independent) {
         let status = string(value, "status").unwrap_or("unavailable");
         let target = value.get("target");
-        let label = target
-            .and_then(|target| {
-                let adapter = string(target, "adapter")?;
-                let path = string(target, "target")?;
-                Some(format!("{adapter} · {path}"))
-            })
-            .unwrap_or_else(|| format!("{stage} stage"));
+        let label = if stage == "correctness" && has_independent {
+            "Primary and base-revision correctness".into()
+        } else {
+            target
+                .and_then(|target| {
+                    let adapter = string(target, "adapter")?;
+                    let path = string(target, "target")?;
+                    Some(format!("{adapter} · {path}"))
+                })
+                .unwrap_or_else(|| format!("{stage} stage"))
+        };
         rows.push(FixPacketEvidence {
             kind: stage.into(),
             status: status.into(),

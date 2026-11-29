@@ -490,15 +490,14 @@ pub async fn preflight_local_check(
     });
     let mut limitations = Vec::new();
     let mut prerequisites_ready = true;
-    for target in correctness_target
+    let required_targets = correctness_target
         .iter()
-        .chain(
-            independent_correctness_targets
-                .iter()
-                .map(|test| &test.target),
-        )
         .chain(performance_target.iter())
-    {
+        .map(|target| (target, true));
+    let independent_targets = independent_correctness_targets
+        .iter()
+        .map(|test| (&test.target, false));
+    for (target, required) in required_targets.chain(independent_targets) {
         let receipt = run_runtime(
             &input.repo_path,
             "preflight",
@@ -510,15 +509,15 @@ pub async fn preflight_local_check(
         )
         .await;
         if !runtime_prerequisites_ready(receipt.as_ref().ok()) {
-            prerequisites_ready = false;
+            prerequisites_ready &= !required;
             limitations.push(match receipt.as_ref().err() {
                 Some(error) => format!(
-                    "Executable prerequisites are unavailable for {}: {error}",
-                    target.adapter
+                    "Executable prerequisites are unavailable for {} ({}): {error}",
+                    target.target, target.adapter
                 ),
                 None => format!(
-                    "Executable prerequisites are unavailable for {}",
-                    target.adapter
+                    "Executable prerequisites are unavailable for {} ({})",
+                    target.target, target.adapter
                 ),
             });
         }
@@ -1276,9 +1275,10 @@ fn combine_correctness(
         };
         if stage.status == LocalCheckStatus::Failed {
             combined.status = LocalCheckStatus::Failed;
-            combined
-                .limitations
-                .push(format!("Base-revision test failed: {}", target.target));
+            combined.limitations.push(format!(
+                "Base-revision test failed on the candidate checkout: {}",
+                target.target
+            ));
         }
         if stage.status == LocalCheckStatus::NoConfidence {
             combined.limitations.push(format!(
