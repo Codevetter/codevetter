@@ -1,7 +1,7 @@
 {
   "schema_version": "codevetter.agent-task-corpus.v1",
   "corpus_id": "codevetter-agent-task-contract-sample",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "tasks": [
     {
       "task_id": "accept-zero-duration",
@@ -51,11 +51,11 @@
       "task_id": "enforce-tenant-resource-access",
       "manifest": {
         "path": "tasks/enforce-tenant-resource-access/task.json",
-        "sha256": "a597d5021ec163d8a18721f1abd949c5b8e100cc47d2cdffc01bc40174e73762"
+        "sha256": "62e714c561b3d12351cc84bd9d7686c2ee60024bf22deb3e80c5e2da7c9febdf"
       },
       "qualification": {
         "path": "qualifications/enforce-tenant-resource-access.json",
-        "sha256": "9a3396a6c4eb0b59638772d50b2bb08c9f7782f1cade7b5aa38c0afd66a49c0b"
+        "sha256": "085c175ab47efec3c304c91433493d2a3b906d6d6dab2801c36007c1c7522a26"
       }
     },
     {

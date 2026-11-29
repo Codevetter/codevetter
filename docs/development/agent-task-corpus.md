@@ -145,8 +145,11 @@ outcomes/result identities, and cleanup result.
 
 ## Current owned corpus snapshot
 
-Corpus version `0.3.0` has index identity
-`1cf937c2bbd73d39702bf122f8afe5bd255ebd780480b93aab46defc099b9b52`.
+Corpus version `0.3.1` has index identity
+`375213b44b5a7da6e8dca8c773d93e649f5f6ccb9ee63d9cfc433207009b5943`. Version `0.3.1` adds the
+`cross-tenant-admin-denied` required check to `enforce-tenant-resource-access`;
+the earlier checks accepted a fix that still let administrators cross tenants.
+The Stage 1 candidate plan remains bound to `0.3.0`.
 All 30 tasks are structurally valid and qualified:
 
 | Category | Qualified tasks |

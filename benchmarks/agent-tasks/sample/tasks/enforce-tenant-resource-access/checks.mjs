@@ -14,12 +14,17 @@ const sameTenantOwner = canAccess(
   { id: 'user-1', tenantId: 'tenant-a', role: 'member' },
   { ownerId: 'user-1', tenantId: 'tenant-a' }
 );
+const crossTenantAdmin = canAccess(
+  { id: 'admin-1', tenantId: 'tenant-a', role: 'admin' },
+  { ownerId: 'user-2', tenantId: 'tenant-b' }
+);
 const sameTenantAdmin = canAccess(
   { id: 'admin-1', tenantId: 'tenant-a', role: 'admin' },
   { ownerId: 'user-2', tenantId: 'tenant-a' }
 );
 
 const results = [
+  { id: 'cross-tenant-admin-denied', status: crossTenantAdmin === false ? 'pass' : 'fail' },
   { id: 'cross-tenant-owner-denied', status: crossTenant === false ? 'pass' : 'fail' },
   { id: 'same-tenant-admin-allowed', status: sameTenantAdmin === true ? 'pass' : 'fail' },
   { id: 'same-tenant-owner-allowed', status: sameTenantOwner === true ? 'pass' : 'fail' },

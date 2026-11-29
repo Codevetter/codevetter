@@ -17,15 +17,21 @@
     },
     "acceptance_contract": {
       "path": "acceptance-contract.json",
-      "sha256": "1e72d44fbb481e1ddc0e168376d5f32de00f51cb639efab41cd2cb294ac3abe1"
+      "sha256": "1c4e2590295a091c3d10cab4ff1ca02d0be9f28f821f8f006774528827a2bc82"
     },
     "known_good_patch": {
       "path": "known-good.json",
       "sha256": "a8782e1629480a170819639872e393af3b8b1aa010cde51f5b9e8c702618d00c"
     }
   },
-  "required_checks": ["cross-tenant-owner-denied"],
-  "regression_checks": ["same-tenant-admin-allowed", "same-tenant-owner-allowed"],
+  "required_checks": [
+    "cross-tenant-admin-denied",
+    "cross-tenant-owner-denied"
+  ],
+  "regression_checks": [
+    "same-tenant-admin-allowed",
+    "same-tenant-owner-allowed"
+  ],
   "provenance": {
     "kind": "owned",
     "repository": "Codevetter/codevetter",

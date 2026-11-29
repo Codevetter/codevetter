@@ -4,10 +4,10 @@
   "stage": "feasibility",
   "corpus": {
     "path": "benchmarks/agent-tasks/sample/corpus.json",
-    "sha256": "1cf937c2bbd73d39702bf122f8afe5bd255ebd780480b93aab46defc099b9b52"
+    "sha256": "375213b44b5a7da6e8dca8c773d93e649f5f6ccb9ee63d9cfc433207009b5943"
   },
   "corpus_id": "codevetter-agent-task-contract-sample",
-  "corpus_version": "0.3.0",
+  "corpus_version": "0.3.1",
   "agent_profile": {
     "status": "unselected",
     "agent": null,
@@ -264,7 +264,7 @@
     "paid_required": true,
     "hosted_required": false,
     "data_egress_required": false,
-    "approval_id": "approval-d93a016990bd2085815fb70293ab3c64"
+    "approval_id": "approval-f4016fc71a0ea4583438ef0d7d820f75"
   },
   "blocked_reasons": [
     "agent-profile-unselected",
@@ -287,5 +287,5 @@
     "A provider capability probe is not evidence of agent-quality improvement.",
     "Hidden executable checks remain the outcome authority for any later execution."
   ],
-  "plan_id": "plan-d7e1df5ff11481d9040c43fadae7a72f"
+  "plan_id": "plan-6459366beccea9b0f1cf0f86998d69bb"
 }

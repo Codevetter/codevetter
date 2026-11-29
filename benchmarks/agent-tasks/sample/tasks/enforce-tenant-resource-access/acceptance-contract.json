@@ -1,8 +1,15 @@
 {
   "schema_version": "codevetter.agent-task-acceptance.v1",
   "task_id": "enforce-tenant-resource-access",
-  "task_defining_failures": ["cross-tenant-owner-denied"],
+  "task_defining_failures": [
+    "cross-tenant-admin-denied",
+    "cross-tenant-owner-denied"
+  ],
   "required_checks": [
+    {
+      "id": "cross-tenant-admin-denied",
+      "label": "An administrator from another tenant is denied"
+    },
     {
       "id": "cross-tenant-owner-denied",
       "label": "A matching owner ID from another tenant is denied"
@@ -20,7 +27,7 @@
   ],
   "driver": {
     "path": "checks.mjs",
-    "sha256": "2c47f00dc82350b04b8e4ea9917e1d808d96d26aaedeba5c34567f17a58b4eab",
+    "sha256": "2bccc2396b5d078c93a8d91902d8ba15e5c0cc4580194b1ec342468dfe519b44",
     "timeout_ms": 5000
   },
   "repetitions": 2
