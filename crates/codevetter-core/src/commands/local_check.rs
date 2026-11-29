@@ -1888,6 +1888,18 @@ mod tests {
                 "qualified",
             ),
             review_finding("medium", 1.0, "MyAppTests/Flow.swift", "qualified"),
+            review_finding(
+                "medium",
+                1.0,
+                "apps/ios/MyAppTests/Support.swift",
+                "qualified",
+            ),
+            review_finding(
+                "medium",
+                1.0,
+                "ios/MyAppTests/LoginTests.swift",
+                "qualified",
+            ),
             review_finding("medium", 1.0, "lib/parser_spec.rb", "qualified"),
             review_finding("medium", 1.0, "   ", "qualified"),
             review_finding("medium", 0.5, "src/duration.ts", "qualified"),

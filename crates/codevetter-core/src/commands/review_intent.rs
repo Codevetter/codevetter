@@ -95,13 +95,15 @@ fn is_test_file_path(path: &str) -> bool {
     let mut segments = path.trim_start_matches("./").rsplit('/');
     let file_name = segments.next().unwrap_or_default();
     let name = file_name.to_ascii_lowercase();
-    // Swift target names may end in Tests, but a feature under Sources can too.
-    let swift_test_target =
-        name.ends_with(".swift") && !path.split('/').any(|part| part == "Sources");
+    // Xcode test targets can be nested in a monorepo. Inside a source tree,
+    // a generic Tests suffix may instead name a shipped feature.
+    let swift_test_target = name.ends_with(".swift")
+        && !path
+            .split('/')
+            .any(|part| matches!(part, "Sources" | "Features"));
     let stem = name
         .rsplit_once('.')
         .map_or(name.as_str(), |(stem, _)| stem);
-    let root_directory = path.trim_start_matches("./").split('/').next();
     let test_directory = segments.any(|segment| {
         let lower = segment.to_ascii_lowercase();
         matches!(
@@ -120,7 +122,7 @@ fn is_test_file_path(path: &str) -> bool {
         .into_iter()
         .any(|suffix| lower.ends_with(suffix))
             || (swift_test_target
-                && ((Some(segment) == root_directory && segment.ends_with("Tests"))
+                && (segment.ends_with("Tests")
                     || (lower == "qa" && (stem.ends_with("test") || stem.ends_with("tests")))))
     });
     test_directory
