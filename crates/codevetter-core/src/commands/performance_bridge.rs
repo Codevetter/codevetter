@@ -657,21 +657,57 @@ fn resolve_headless_cli_path() -> Result<PathBuf, String> {
     resolve_packaged_cli_path(&executable)
 }
 
-fn resolve_packaged_cli_path(executable: &Path) -> Result<PathBuf, String> {
-    // macOS launchers can be symlinks outside the app bundle. Locate resources
-    // beside the actual executable, not beside the user's launcher.
-    let executable = executable
+/// Environment override for the runtime directory (the folder holding
+/// `cli.mjs`). Lets a copied or relocated CLI binary use an explicit runtime.
+pub(crate) const RUNTIME_DIR_ENV: &str = "CODEVETTER_RUNTIME_DIR";
+const RUNTIME_UNAVAILABLE: &str = "The packaged local performance runtime is unavailable";
+
+/// Locate the packaged runtime for an executable. Checks the explicit
+/// `CODEVETTER_RUNTIME_DIR`, then the app-bundle, `resources/` and sibling
+/// layouts beside both the launcher path and its canonical target, so a
+/// symlinked launcher and a standalone install both work (#459). A copied
+/// binary with no runtime nearby fails with every location it checked.
+pub(crate) fn resolve_packaged_cli_path(executable: &Path) -> Result<PathBuf, String> {
+    resolve_packaged_cli_path_with(
+        executable,
+        std::env::var_os(RUNTIME_DIR_ENV).map(PathBuf::from),
+    )
+}
+
+fn resolve_packaged_cli_path_with(
+    executable: &Path,
+    runtime_dir: Option<PathBuf>,
+) -> Result<PathBuf, String> {
+    let canonical = executable
         .canonicalize()
         .map_err(|error| format!("Could not resolve the CodeVetter executable: {error}"))?;
-    let bundled = executable
-        .parent()
-        .and_then(Path::parent)
-        .map(|contents| contents.join("Resources/runtime-failure-capsule/cli.mjs"))
-        .ok_or_else(|| "The packaged local performance runtime is unavailable".to_string())?;
-    if !bundled.is_file() {
-        return Err("The packaged local performance runtime is unavailable".to_string());
+    let mut candidates = Vec::new();
+    if let Some(dir) = runtime_dir.filter(|dir| !dir.as_os_str().is_empty()) {
+        candidates.push(dir.join("cli.mjs"));
     }
-    Ok(bundled)
+    let mut directories = vec![canonical.parent().map(Path::to_path_buf)];
+    if executable != canonical {
+        directories.push(executable.parent().map(Path::to_path_buf));
+    }
+    for directory in directories.into_iter().flatten() {
+        candidates.push(directory.join("../Resources/runtime-failure-capsule/cli.mjs"));
+        candidates.push(directory.join("resources/runtime-failure-capsule/cli.mjs"));
+        candidates.push(directory.join("runtime-failure-capsule/cli.mjs"));
+    }
+    if let Some(found) = candidates.iter().find(|candidate| candidate.is_file()) {
+        return found
+            .canonicalize()
+            .map_err(|error| format!("Could not resolve the performance runtime: {error}"));
+    }
+    let checked = candidates
+        .iter()
+        .map(|candidate| candidate.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(format!(
+        "{RUNTIME_UNAVAILABLE}. Checked: {checked}. Install the CLI as a symlink to its \
+         packaged executable or set {RUNTIME_DIR_ENV} to the runtime-failure-capsule directory."
+    ))
 }
 
 fn resolve_source_cli_path() -> Result<PathBuf, String> {
@@ -818,10 +854,9 @@ mod tests {
         std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
         std::fs::create_dir_all(runtime.parent().unwrap()).unwrap();
         std::fs::write(&executable, b"fixture executable, never launched").unwrap();
-        assert_eq!(
-            resolve_packaged_cli_path(&executable).unwrap_err(),
-            "The packaged local performance runtime is unavailable"
-        );
+        assert!(resolve_packaged_cli_path_with(&executable, None)
+            .unwrap_err()
+            .starts_with("The packaged local performance runtime is unavailable. Checked:"));
         std::fs::write(&runtime, b"fixture runtime, never executed").unwrap();
         assert_eq!(
             resolve_packaged_cli_path(&executable).unwrap(),
@@ -851,6 +886,57 @@ mod tests {
         assert!(resolve_packaged_cli_path(&dangling)
             .unwrap_err()
             .starts_with("Could not resolve the CodeVetter executable:"));
+    }
+
+    #[test]
+    fn standalone_install_finds_sibling_runtime_and_env_override() {
+        let fixture = tempfile::tempdir().unwrap();
+        let executable = fixture.path().join("install/bin/codevetter");
+        let runtime = fixture
+            .path()
+            .join("install/bin/runtime-failure-capsule/cli.mjs");
+        std::fs::create_dir_all(runtime.parent().unwrap()).unwrap();
+        std::fs::write(&executable, b"fixture executable, never launched").unwrap();
+        std::fs::write(&runtime, b"fixture runtime, never executed").unwrap();
+        assert_eq!(
+            resolve_packaged_cli_path_with(&executable, None).unwrap(),
+            runtime.canonicalize().unwrap()
+        );
+
+        let copied = fixture.path().join("elsewhere/codevetter");
+        std::fs::create_dir_all(copied.parent().unwrap()).unwrap();
+        std::fs::write(&copied, b"fixture executable copy, never launched").unwrap();
+        let error = resolve_packaged_cli_path_with(&copied, None).unwrap_err();
+        assert!(
+            error.contains("elsewhere/runtime-failure-capsule/cli.mjs"),
+            "{error}"
+        );
+        assert!(error.contains(RUNTIME_DIR_ENV), "{error}");
+        assert_eq!(
+            resolve_packaged_cli_path_with(&copied, Some(runtime.parent().unwrap().into()))
+                .unwrap(),
+            runtime.canonicalize().unwrap()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_standalone_launcher_uses_target_runtime() {
+        let fixture = tempfile::tempdir().unwrap();
+        let executable = fixture.path().join("install/bin/codevetter");
+        let runtime = fixture
+            .path()
+            .join("install/bin/runtime-failure-capsule/cli.mjs");
+        std::fs::create_dir_all(runtime.parent().unwrap()).unwrap();
+        std::fs::write(&executable, b"fixture executable, never launched").unwrap();
+        std::fs::write(&runtime, b"fixture runtime, never executed").unwrap();
+        let launcher = fixture.path().join("local-bin/codevetter");
+        std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&executable, &launcher).unwrap();
+        assert_eq!(
+            resolve_packaged_cli_path_with(&launcher, None).unwrap(),
+            runtime.canonicalize().unwrap()
+        );
     }
 
     fn input(repo: &Path) -> PerformanceRunInput {

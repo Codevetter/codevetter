@@ -462,10 +462,16 @@ pub async fn preflight_local_check(
         .await;
         if !runtime_prerequisites_ready(receipt.as_ref().ok()) {
             prerequisites_ready = false;
-            limitations.push(format!(
-                "Executable prerequisites are unavailable for {}",
-                target.adapter
-            ));
+            limitations.push(match receipt.as_ref().err() {
+                Some(error) => format!(
+                    "Executable prerequisites are unavailable for {}: {error}",
+                    target.adapter
+                ),
+                None => format!(
+                    "Executable prerequisites are unavailable for {}",
+                    target.adapter
+                ),
+            });
         }
     }
     let missing_review_executors = if input.review_agent == "cross" {
@@ -1318,18 +1324,7 @@ fn resolve_runtime_cli() -> Result<PathBuf, String> {
     }
     let executable = std::env::current_exe()
         .map_err(|error| format!("Could not resolve the CodeVetter executable: {error}"))?;
-    let parent = executable
-        .parent()
-        .ok_or_else(|| "Could not resolve the CodeVetter executable directory".to_string())?;
-    let candidates = [
-        parent.join("../Resources/runtime-failure-capsule/cli.mjs"),
-        parent.join("resources/runtime-failure-capsule/cli.mjs"),
-        parent.join("runtime-failure-capsule/cli.mjs"),
-    ];
-    candidates
-        .into_iter()
-        .find(|candidate| candidate.is_file())
-        .ok_or_else(|| "The packaged local performance runtime is unavailable".into())
+    crate::commands::performance_bridge::resolve_packaged_cli_path(&executable)
 }
 
 #[allow(clippy::too_many_arguments)]

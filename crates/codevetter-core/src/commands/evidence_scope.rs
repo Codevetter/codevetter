@@ -418,8 +418,15 @@ fn discover_targets(root: &Path, files: &[String]) -> Vec<DiscoveredTarget> {
                 && !lower.ends_with(".ts")
                 && !lower.ends_with(".tsx");
             match javascript_runner(path, &content) {
+                // An explicit `node:test` import in plain TypeScript also decides: Node runs
+                // `.ts` through type stripping, while Vitest would not register those
+                // tests (#460). JSX still needs a transform, so `.tsx` keeps Vitest.
                 Ok(Some(adapter))
-                    if import_decides || matches!(adapter, "playwright" | "vitest") =>
+                    if import_decides
+                        || matches!(adapter, "playwright" | "vitest")
+                        || (adapter == "node-test"
+                            && classification.0 != "playwright"
+                            && lower.ends_with(".ts")) =>
                 {
                     classification.0 = adapter
                 }
@@ -1527,7 +1534,7 @@ require(runnerName); require(`node:test`);
             (
                 "typed-node.test.ts",
                 "import test from 'node:test'; const count: number = 1;",
-                Some("vitest"),
+                Some("node-test"),
             ),
             (
                 "assert-vitest.test.mjs",
@@ -1629,10 +1636,16 @@ require(runnerName); require(`node:test`);
                 "import { test } from 'vitest'; test('pure', () => {});",
                 "vitest",
             ),
-            // Established TypeScript selection is preserved without an explicit runner choice.
+            // An explicit node:test import in plain TypeScript selects Node's runner (#460).
             (
                 "tests/typed.test.ts",
                 "import test from 'node:test'; const count: number = 1;",
+                "node-test",
+            ),
+            // Without an explicit runner choice, established TypeScript selection is preserved.
+            (
+                "tests/plain.test.ts",
+                "const count: number = 1;",
                 "vitest",
             ),
             (
