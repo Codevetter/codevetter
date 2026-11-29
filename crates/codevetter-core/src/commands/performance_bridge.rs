@@ -905,11 +905,12 @@ mod tests {
         std::fs::create_dir_all(copied.parent().unwrap()).unwrap();
         std::fs::write(&copied, b"fixture executable copy, never launched").unwrap();
         let error = resolve_packaged_cli_path_with(&copied, None).unwrap_err();
+        assert!(error.starts_with(RUNTIME_UNAVAILABLE), "{error}");
+        assert!(error.contains(RUNTIME_DIR_ENV), "{error}");
         assert!(
-            error.contains("elsewhere/runtime-failure-capsule/cli.mjs"),
+            !error.contains(&fixture.path().display().to_string()),
             "{error}"
         );
-        assert!(error.contains(RUNTIME_DIR_ENV), "{error}");
         assert_eq!(
             resolve_packaged_cli_path_with(&copied, Some(runtime.parent().unwrap().into()))
                 .unwrap(),
