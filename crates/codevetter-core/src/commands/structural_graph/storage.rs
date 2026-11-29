@@ -351,6 +351,7 @@ pub(crate) fn persist_snapshot_with_maintenance(
     if let Err(error) = maintenance {
         log::warn!("Structural graph storage maintenance deferred: {error}");
     }
+    super::packed_storage::schedule_archive(connection, &snapshot.repo_path);
     Ok(())
 }
 

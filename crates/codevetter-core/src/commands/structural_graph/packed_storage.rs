@@ -37,11 +37,19 @@ impl Write for BoundedEncoder {
     }
 }
 
-pub(super) fn schedule_archive(database_path: String, repo_path: String) {
+pub(super) fn schedule_archive(connection: &Connection, repo_path: &str) {
+    let Some(database_path) = connection.path().filter(|path| !path.is_empty()) else {
+        return;
+    };
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
     let Ok(permit) = ARCHIVE_WORKER.try_acquire() else {
         return;
     };
-    tokio::task::spawn_blocking(move || {
+    let database_path = database_path.to_owned();
+    let repo_path = repo_path.to_owned();
+    runtime.spawn_blocking(move || {
         let _permit = permit;
         if let Err(error) = archive_in_background(&database_path, &repo_path) {
             log::warn!("Structural graph archiving deferred: {error}");
