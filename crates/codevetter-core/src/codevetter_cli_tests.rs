@@ -787,6 +787,7 @@ fn ops_parser_and_human_output_preserve_read_only_secret_boundary() {
             flavor: "slack".into(),
         },
         observability: Vec::new(),
+        local_check_usage: None,
         excluded_sensitive_keys: vec!["anthropic_admin_key".into()],
         limitations: vec!["read only".into()],
     };

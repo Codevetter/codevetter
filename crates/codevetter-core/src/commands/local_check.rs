@@ -341,7 +341,72 @@ where
     let connection = db::init_db(app_data_dir)
         .map_err(|error| format!("reopen CodeVetter database for run receipt: {error}"))?;
     persist_local_check_receipt(&connection, &receipt)?;
+    let is_qa = std::env::var("CODEVETTER_USAGE_CLASS").as_deref() == Ok("qa")
+        || matches!(std::env::var("CI").as_deref(), Ok("1" | "true"));
+    if let Err(error) = record_check_usage(&connection, &receipt.stages.correctness, is_qa) {
+        eprintln!("Could not update local check counts: {error}");
+    }
     Ok(receipt)
+}
+
+fn record_check_usage(
+    connection: &rusqlite::Connection,
+    correctness: &LocalCheckStage,
+    is_qa: bool,
+) -> rusqlite::Result<()> {
+    if !has_executed_tests(correctness) {
+        return Ok(());
+    }
+    connection.execute(
+        "INSERT INTO local_check_usage (day, user_checks, qa_checks)
+         SELECT date('now'), ?1, ?2
+         WHERE EXISTS (SELECT 1 FROM preferences WHERE key = ?3 AND value = 'true')
+         ON CONFLICT(day) DO UPDATE SET
+             user_checks = user_checks + excluded.user_checks,
+             qa_checks = qa_checks + excluded.qa_checks",
+        rusqlite::params![
+            !is_qa,
+            is_qa,
+            super::native_settings::LOCAL_CHECK_USAGE_SETTING
+        ],
+    )?;
+    Ok(())
+}
+
+fn has_executed_tests(stage: &LocalCheckStage) -> bool {
+    if !matches!(
+        stage.status,
+        LocalCheckStatus::Passed | LocalCheckStatus::Failed
+    ) || stage
+        .evidence
+        .pointer("/terminal/status")
+        .and_then(Value::as_str)
+        != Some("exited")
+        || stage
+            .evidence
+            .pointer("/capture/truncated")
+            .and_then(Value::as_bool)
+            != Some(false)
+    {
+        return false;
+    }
+    let selection = &stage.evidence["capture"]["selection"];
+    match stage.target.as_ref().map(|target| target.adapter.as_str()) {
+        Some("vitest") => selection["executed_tests"].as_u64().unwrap_or(0) > 0,
+        Some("node-test") => {
+            let matched = &selection["matched"];
+            let named = stage
+                .target
+                .as_ref()
+                .is_some_and(|target| target.name.is_some());
+            selection["complete"].as_bool() == Some(true)
+                && selection["counts"]["cancelled"].as_u64() == Some(0)
+                && (matched["passed"].as_u64().unwrap_or(0) > 0
+                    || matched["failed"].as_u64().unwrap_or(0) > 0)
+                && (!named || matched["tests"].as_u64() == Some(1))
+        }
+        _ => false,
+    }
 }
 
 pub fn persist_local_check_receipt(
@@ -1623,6 +1688,62 @@ fn elapsed_ms(started: Instant) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_usage_requires_opt_in_and_proven_test_execution() {
+        use super::super::{
+            native_settings::LOCAL_CHECK_USAGE_SETTING, ops_status::inspect_ops_status,
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let connection = db::init_db(directory.path().to_path_buf()).unwrap();
+        let mut stage = LocalCheckStage {
+            status: LocalCheckStatus::Failed,
+            duration_ms: 100,
+            target: Some(LocalCheckTarget {
+                adapter: "node-test".into(),
+                target: "test/widget.test.js".into(),
+                name: Some("widget".into()),
+                source: "explicit".into(),
+            }),
+            evidence: serde_json::json!({
+                "terminal": {"status": "exited"},
+                "capture": {
+                    "truncated": false,
+                    "selection": {
+                        "complete": true,
+                        "counts": {"cancelled": 0},
+                        "matched": {"tests": 1, "failed": 1}
+                    }
+                }
+            }),
+            limitations: vec![],
+        };
+        record_check_usage(&connection, &stage, false).unwrap();
+        let read_usage = || {
+            inspect_ops_status(Some(&connection), 7)
+                .unwrap()
+                .local_check_usage
+                .unwrap()
+        };
+        assert_eq!(read_usage().user_checks, 0);
+        assert!(!read_usage().enabled);
+
+        db::queries::set_preference(&connection, LOCAL_CHECK_USAGE_SETTING, "true").unwrap();
+        record_check_usage(&connection, &stage, false).unwrap();
+        record_check_usage(&connection, &stage, true).unwrap();
+        stage.evidence["capture"]["selection"]["matched"] = serde_json::json!({"tests": 0});
+        record_check_usage(&connection, &stage, false).unwrap();
+        stage.target.as_mut().unwrap().adapter = "vitest".into();
+        stage.evidence["capture"]["selection"] = serde_json::json!({"executed_tests": 0});
+        record_check_usage(&connection, &stage, false).unwrap();
+        stage.evidence["capture"]["selection"] = serde_json::json!({"executed_tests": 1});
+        record_check_usage(&connection, &stage, false).unwrap();
+        stage.evidence["capture"]["truncated"] = serde_json::json!(true);
+        record_check_usage(&connection, &stage, false).unwrap();
+        assert_eq!(read_usage().user_checks, 2);
+        assert_eq!(read_usage().qa_checks, 1);
+    }
 
     fn review_finding(severity: &str, confidence: f64, path: &str, state: &str) -> Value {
         serde_json::json!({

@@ -6,7 +6,18 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { skillNames } from './install-agent-skills.mjs';
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const templates = ['plugin.json', '.codex-plugin/plugin.json', '.mcp.json', 'mcp.json'];
+const templates = [
+  'plugin.json',
+  '.claude-plugin/plugin.json',
+  '.codex-plugin/plugin.json',
+  '.mcp.json',
+  'mcp.json',
+  'README.md',
+];
+export const pluginAssets = {
+  LICENSE: 'LICENSE',
+  'assets/icon.png': 'apps/macos/CodeVetter/Assets.xcassets/AppIcon.appiconset/AppIcon-512.png',
+};
 const skillFiles = skillNames.flatMap((name) => [
   `skills/${name}/SKILL.md`,
   `skills/${name}/agents/openai.yaml`,
@@ -39,12 +50,18 @@ export function buildAgentPlugin({ output, sourceRoot = repositoryRoot } = {}) {
   const files = new Map();
   for (const path of templates) files.set(path, regularBytes(source, `plugins/codevetter/${path}`));
   for (const path of runtimeFiles) files.set(path, regularBytes(source, path));
+  for (const [path, original] of Object.entries(pluginAssets)) {
+    files.set(path, regularBytes(source, original));
+  }
   const portable = JSON.parse(files.get('plugin.json'));
-  const compatibility = JSON.parse(files.get('.codex-plugin/plugin.json'));
+  const hostManifests = ['.claude-plugin/plugin.json', '.codex-plugin/plugin.json'].map((path) =>
+    JSON.parse(files.get(path))
+  );
   if (
     portable.name !== 'codevetter' ||
-    portable.name !== compatibility.name ||
-    portable.version !== compatibility.version
+    hostManifests.some(
+      (manifest) => manifest.name !== portable.name || manifest.version !== portable.version
+    )
   ) {
     throw new Error('Plugin identity/version mismatch');
   }

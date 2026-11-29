@@ -208,6 +208,12 @@ pub fn run_migration(conn: &Connection) -> Result<(), rusqlite::Error> {
             ran_at TEXT NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS local_check_usage (
+            day TEXT PRIMARY KEY,
+            user_checks INTEGER NOT NULL,
+            qa_checks INTEGER NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS verification_outcome_events (
             repo_path TEXT NOT NULL,
             run_id TEXT NOT NULL,

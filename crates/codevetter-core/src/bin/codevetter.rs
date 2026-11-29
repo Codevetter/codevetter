@@ -1330,11 +1330,21 @@ fn run_ops(arguments: OpsArguments) -> Result<i32, String> {
 }
 
 fn render_human_ops(receipt: &OpsStatusReceipt) -> String {
+    let usage = match &receipt.local_check_usage {
+        Some(usage) => format!(
+            "local check counts: {} · {} user, {} QA",
+            if usage.enabled { "enabled" } else { "disabled" },
+            usage.user_checks,
+            usage.qa_checks,
+        ),
+        None => "local check counts: unavailable".to_string(),
+    };
     format!(
-        "Ops · {} days\ndatabase: {}\nbilling and webhook configuration: excluded\naggregate rows: {}\ncredentials and endpoint values: excluded\n",
+        "Ops · {} days\ndatabase: {}\nbilling and webhook configuration: excluded\naggregate rows: {}\n{}\ncredentials and endpoint values: excluded\n",
         receipt.window_days,
         if receipt.database_available { "available" } else { "unavailable" },
         receipt.observability.len(),
+        usage,
     )
 }
 

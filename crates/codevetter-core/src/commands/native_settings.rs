@@ -90,7 +90,18 @@ const ISLAND_QUIET_END: &[(&str, &str)] = &[
     ("9", "9 AM"),
 ];
 
+pub(crate) const LOCAL_CHECK_USAGE_SETTING: &str = "local_check_usage_enabled";
+
 const DEFINITIONS: &[NativeSettingDefinition] = &[
+    definition(
+        LOCAL_CHECK_USAGE_SETTING,
+        "general",
+        "Local Check Counts",
+        "Store daily counts of completed checks with proven tests on this device.",
+        NativeSettingKind::Toggle,
+        "false",
+        EMPTY_OPTIONS,
+    ),
     definition(
         "review_tone",
         "general",
