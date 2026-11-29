@@ -1,9 +1,9 @@
 {
   "name": "codevetter",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Verify coding-agent changes with review, testing and performance evidence; retain candid usefulness logs.",
   "skills": "./skills/",
-  "mcpServers": "./.mcp.json",
+  "mcpServers": "./codex-mcp.json",
   "interface": {
     "displayName": "CodeVetter",
     "shortDescription": "Verification evidence and honest value tracking"

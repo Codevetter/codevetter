@@ -30,7 +30,7 @@ test('relocated package boots its MCP server and has byte-identical allowlisted 
   const built = buildAgentPlugin({ output: join(root, 'market') });
   assert.equal(
     built.receipt.file_count,
-    runtimeFiles.length + 6 + Object.keys(pluginAssets).length
+    runtimeFiles.length + 7 + Object.keys(pluginAssets).length
   );
   for (const entry of built.receipt.files) {
     const bytes = readFileSync(join(built.plugin, entry.path));
@@ -65,13 +65,9 @@ test('relocated package boots its MCP server and has byte-identical allowlisted 
   ];
   const result = spawnSync(
     launch.command,
-    [
-      ...launch.args.map((arg) => arg.replace(/\$\{CLAUDE_PLUGIN_ROOT\}/g, built.plugin)),
-      '--ledger-dir',
-      join(root, 'ledger'),
-    ],
+    [...launch.args, '--ledger-dir', join(root, 'ledger')],
     {
-      cwd: tmpdir(),
+      cwd: built.plugin,
       input: `${requests.map((r) => JSON.stringify(r)).join('\n')}\n`,
       encoding: 'utf8',
       timeout: 5000,
