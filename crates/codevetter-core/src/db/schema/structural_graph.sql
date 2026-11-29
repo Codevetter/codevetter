@@ -35,9 +35,6 @@ CREATE TABLE IF NOT EXISTS structural_graph_snapshot_files (
     PRIMARY KEY (snapshot_id, path)
 );
 
-CREATE INDEX IF NOT EXISTS idx_structural_graph_snapshot_files_disposition
-    ON structural_graph_snapshot_files(snapshot_id, disposition, language);
-
 CREATE TABLE IF NOT EXISTS structural_graph_nodes (
     snapshot_id     TEXT NOT NULL REFERENCES structural_graph_snapshots(id) ON DELETE CASCADE,
     id              TEXT NOT NULL,
@@ -55,13 +52,8 @@ CREATE TABLE IF NOT EXISTS structural_graph_nodes (
 
 CREATE INDEX IF NOT EXISTS idx_structural_graph_nodes_path
     ON structural_graph_nodes(snapshot_id, path);
-CREATE INDEX IF NOT EXISTS idx_structural_graph_nodes_qualified
-    ON structural_graph_nodes(snapshot_id, qualified_name);
 CREATE INDEX IF NOT EXISTS idx_structural_graph_nodes_kind
     ON structural_graph_nodes(snapshot_id, kind, label);
-CREATE INDEX IF NOT EXISTS idx_structural_graph_nodes_community
-    ON structural_graph_nodes(snapshot_id, community_id);
-
 CREATE TABLE IF NOT EXISTS structural_graph_edges (
     snapshot_id     TEXT NOT NULL REFERENCES structural_graph_snapshots(id) ON DELETE CASCADE,
     id              TEXT NOT NULL,
@@ -75,10 +67,6 @@ CREATE TABLE IF NOT EXISTS structural_graph_edges (
     PRIMARY KEY (snapshot_id, id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_structural_graph_edges_from
-    ON structural_graph_edges(snapshot_id, from_id, kind);
-CREATE INDEX IF NOT EXISTS idx_structural_graph_edges_to
-    ON structural_graph_edges(snapshot_id, to_id, kind);
 CREATE INDEX IF NOT EXISTS idx_structural_graph_edges_kind
     ON structural_graph_edges(snapshot_id, kind);
 
@@ -96,9 +84,6 @@ CREATE TABLE IF NOT EXISTS structural_graph_sources (
     PRIMARY KEY (snapshot_id, target_kind, target_id, ordinal)
 );
 
-CREATE INDEX IF NOT EXISTS idx_structural_graph_sources_path
-    ON structural_graph_sources(snapshot_id, path, start_line);
-
 CREATE TABLE IF NOT EXISTS structural_graph_metric_facts (
     snapshot_id    TEXT NOT NULL REFERENCES structural_graph_snapshots(id) ON DELETE CASCADE,
     id             TEXT NOT NULL,
@@ -111,8 +96,6 @@ CREATE TABLE IF NOT EXISTS structural_graph_metric_facts (
     PRIMARY KEY (snapshot_id, id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_structural_graph_metric_facts_node
-    ON structural_graph_metric_facts(snapshot_id, node_id);
 CREATE INDEX IF NOT EXISTS idx_structural_graph_metric_facts_path
     ON structural_graph_metric_facts(snapshot_id, path, scope_kind);
 
@@ -124,9 +107,6 @@ CREATE TABLE IF NOT EXISTS structural_graph_clone_groups (
     group_json         TEXT NOT NULL,
     PRIMARY KEY (snapshot_id, id)
 );
-
-CREATE INDEX IF NOT EXISTS idx_structural_graph_clone_groups_fingerprint
-    ON structural_graph_clone_groups(snapshot_id, syntax_fingerprint);
 
 CREATE TABLE IF NOT EXISTS structural_graph_communities (
     snapshot_id       TEXT NOT NULL REFERENCES structural_graph_snapshots(id) ON DELETE CASCADE,
@@ -160,5 +140,25 @@ CREATE TABLE IF NOT EXISTS structural_graph_file_cursors (
     PRIMARY KEY (repo_path, path)
 );
 
-CREATE INDEX IF NOT EXISTS idx_structural_graph_file_cursors_repo
-    ON structural_graph_file_cursors(repo_path, indexed_at);
+
+-- Graph queries load by snapshot and use the primary keys or retained ordering indexes.
+DROP INDEX IF EXISTS idx_structural_graph_nodes_qualified;
+DROP INDEX IF EXISTS idx_structural_graph_nodes_community;
+DROP INDEX IF EXISTS idx_structural_graph_edges_from;
+DROP INDEX IF EXISTS idx_structural_graph_edges_to;
+DROP INDEX IF EXISTS idx_structural_graph_sources_path;
+DROP INDEX IF EXISTS idx_structural_graph_metric_facts_node;
+DROP INDEX IF EXISTS idx_structural_graph_clone_groups_fingerprint;
+DROP INDEX IF EXISTS idx_structural_graph_snapshot_files_disposition;
+DROP INDEX IF EXISTS idx_structural_graph_file_cursors_repo;
+
+-- Superseded snapshots keep their original ID and exact evidence in this table.
+CREATE TABLE IF NOT EXISTS structural_graph_packed_snapshots (
+    snapshot_id             TEXT PRIMARY KEY REFERENCES structural_graph_snapshots(id) ON DELETE CASCADE,
+    encoding                TEXT NOT NULL,
+    payload                 BLOB NOT NULL,
+    uncompressed_bytes      INTEGER NOT NULL,
+    node_count              INTEGER NOT NULL,
+    edge_count              INTEGER NOT NULL,
+    diagnostic_count        INTEGER NOT NULL
+);

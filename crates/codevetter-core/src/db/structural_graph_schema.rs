@@ -18,6 +18,12 @@ mod tests {
             .expect("foreign keys");
 
         run_migration(&conn).expect("first migration");
+        conn.execute_batch(
+            "CREATE INDEX idx_structural_graph_sources_path
+             ON structural_graph_sources(snapshot_id, path, start_line);",
+        )
+        .expect("restore a legacy index");
+        run_migration(&conn).expect("upgrade migration");
         run_migration(&conn).expect("idempotent migration");
 
         let tables = schema_objects(&conn, "table", "structural_graph_%");
@@ -31,6 +37,7 @@ mod tests {
                 "structural_graph_file_cursors".to_string(),
                 "structural_graph_metric_facts".to_string(),
                 "structural_graph_nodes".to_string(),
+                "structural_graph_packed_snapshots".to_string(),
                 "structural_graph_snapshot_files".to_string(),
                 "structural_graph_snapshots".to_string(),
                 "structural_graph_sources".to_string(),
@@ -38,13 +45,13 @@ mod tests {
         );
 
         let indexes = schema_objects(&conn, "index", "idx_structural_graph_%");
+        assert!(!indexes.contains("idx_structural_graph_sources_path"));
         for required in [
-            "idx_structural_graph_edges_from",
-            "idx_structural_graph_edges_to",
             "idx_structural_graph_nodes_path",
-            "idx_structural_graph_snapshot_files_disposition",
+            "idx_structural_graph_nodes_kind",
+            "idx_structural_graph_edges_kind",
+            "idx_structural_graph_metric_facts_path",
             "idx_structural_graph_snapshots_repo_created",
-            "idx_structural_graph_sources_path",
         ] {
             assert!(indexes.contains(required), "missing {required}");
         }

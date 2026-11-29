@@ -1354,9 +1354,6 @@ CREATE TABLE IF NOT EXISTS structural_graph_snapshot_files (
     PRIMARY KEY (snapshot_id, path)
 );
 
-CREATE INDEX IF NOT EXISTS idx_structural_graph_snapshot_files_disposition
-    ON structural_graph_snapshot_files(snapshot_id, disposition, language);
-
 CREATE TABLE IF NOT EXISTS structural_graph_nodes (
     snapshot_id     TEXT NOT NULL REFERENCES structural_graph_snapshots(id) ON DELETE CASCADE,
     id              TEXT NOT NULL,
@@ -1374,13 +1371,8 @@ CREATE TABLE IF NOT EXISTS structural_graph_nodes (
 
 CREATE INDEX IF NOT EXISTS idx_structural_graph_nodes_path
     ON structural_graph_nodes(snapshot_id, path);
-CREATE INDEX IF NOT EXISTS idx_structural_graph_nodes_qualified
-    ON structural_graph_nodes(snapshot_id, qualified_name);
 CREATE INDEX IF NOT EXISTS idx_structural_graph_nodes_kind
     ON structural_graph_nodes(snapshot_id, kind, label);
-CREATE INDEX IF NOT EXISTS idx_structural_graph_nodes_community
-    ON structural_graph_nodes(snapshot_id, community_id);
-
 CREATE TABLE IF NOT EXISTS structural_graph_edges (
     snapshot_id     TEXT NOT NULL REFERENCES structural_graph_snapshots(id) ON DELETE CASCADE,
     id              TEXT NOT NULL,
@@ -1394,10 +1386,6 @@ CREATE TABLE IF NOT EXISTS structural_graph_edges (
     PRIMARY KEY (snapshot_id, id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_structural_graph_edges_from
-    ON structural_graph_edges(snapshot_id, from_id, kind);
-CREATE INDEX IF NOT EXISTS idx_structural_graph_edges_to
-    ON structural_graph_edges(snapshot_id, to_id, kind);
 CREATE INDEX IF NOT EXISTS idx_structural_graph_edges_kind
     ON structural_graph_edges(snapshot_id, kind);
 
@@ -1414,9 +1402,6 @@ CREATE TABLE IF NOT EXISTS structural_graph_sources (
     excerpt       TEXT,
     PRIMARY KEY (snapshot_id, target_kind, target_id, ordinal)
 );
-
-CREATE INDEX IF NOT EXISTS idx_structural_graph_sources_path
-    ON structural_graph_sources(snapshot_id, path, start_line);
 
 CREATE TABLE IF NOT EXISTS structural_graph_communities (
     snapshot_id       TEXT NOT NULL REFERENCES structural_graph_snapshots(id) ON DELETE CASCADE,
@@ -1449,9 +1434,6 @@ CREATE TABLE IF NOT EXISTS structural_graph_file_cursors (
     indexed_at      TEXT NOT NULL,
     PRIMARY KEY (repo_path, path)
 );
-
-CREATE INDEX IF NOT EXISTS idx_structural_graph_file_cursors_repo
-    ON structural_graph_file_cursors(repo_path, indexed_at);
 
 CREATE TABLE IF NOT EXISTS history_graph_repositories (
     repo_path          TEXT PRIMARY KEY,
@@ -1826,23 +1808,34 @@ mod tests {
                 "structural_graph_file_cursors",
                 "structural_graph_metric_facts",
                 "structural_graph_nodes",
+                "structural_graph_packed_snapshots",
                 "structural_graph_snapshot_files",
                 "structural_graph_snapshots",
                 "structural_graph_sources",
             ]
         );
 
-        let index_count: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master
-                 WHERE type = 'index' AND name LIKE 'idx_structural_graph_%'",
-                [],
-                |row| row.get(0),
+        let indexes = conn
+            .prepare(
+                "SELECT name FROM sqlite_master
+                 WHERE type = 'index' AND name LIKE 'idx_structural_graph_%'
+                 ORDER BY name",
             )
-            .expect("index count");
-        assert!(
-            index_count >= 10,
-            "expected graph query indexes, got {index_count}"
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            indexes,
+            [
+                "idx_structural_graph_edges_kind",
+                "idx_structural_graph_metric_facts_path",
+                "idx_structural_graph_nodes_kind",
+                "idx_structural_graph_nodes_path",
+                "idx_structural_graph_snapshots_repo_created",
+                "idx_structural_graph_snapshots_repo_head",
+            ]
         );
     }
 
