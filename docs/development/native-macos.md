@@ -98,8 +98,9 @@ contract.
 To opt into the local check counter, run
 `codevetter settings --set local_check_usage_enabled=true`. Use
 `codevetter ops --window-days 7` to read completed checks with verified
-Node test or Vitest execution for the last seven UTC calendar days. Set
-`CODEVETTER_USAGE_CLASS=qa` when running a check for QA. The report shows QA
+Node test or Vitest execution for the last seven UTC calendar days. Checks
+running under `CI=true` or `CI=1` count as QA. For local QA, set
+`CODEVETTER_USAGE_CLASS=qa` on the command. The report shows QA
 separately. The counter stores dates and totals on the device and defaults to
 off. Disabling it stops collection from that point forward.
 

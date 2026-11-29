@@ -341,11 +341,9 @@ where
     let connection = db::init_db(app_data_dir)
         .map_err(|error| format!("reopen CodeVetter database for run receipt: {error}"))?;
     persist_local_check_receipt(&connection, &receipt)?;
-    if let Err(error) = record_check_usage(
-        &connection,
-        &receipt.stages.correctness,
-        std::env::var_os("CODEVETTER_USAGE_CLASS").as_deref() == Some(std::ffi::OsStr::new("qa")),
-    ) {
+    let is_qa = std::env::var("CODEVETTER_USAGE_CLASS").as_deref() == Ok("qa")
+        || matches!(std::env::var("CI").as_deref(), Ok("1" | "true"));
+    if let Err(error) = record_check_usage(&connection, &receipt.stages.correctness, is_qa) {
         eprintln!("Could not update local check counts: {error}");
     }
     Ok(receipt)

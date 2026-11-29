@@ -84,11 +84,11 @@ pub fn inspect_ops_status(
         )
     };
 
-    let local_check_usage = connection
-        .map(|connection| read_local_check_usage(connection, window_days))
-        .transpose()
-        .map_err(|error| format!("read local check counts: {error}"))?
-        .flatten();
+    let local_check_usage = connection.and_then(|connection| {
+        read_local_check_usage(connection, window_days)
+            .ok()
+            .flatten()
+    });
     Ok(OpsStatusReceipt {
         schema_version: OPS_STATUS_SCHEMA_VERSION.to_string(),
         generated_at: chrono::Utc::now().to_rfc3339(),
