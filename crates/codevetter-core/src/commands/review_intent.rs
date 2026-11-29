@@ -35,6 +35,7 @@ pub struct IntentSignals {
     pub changed_paths: usize,
     pub findings: usize,
     pub high_risk_findings: usize,
+    pub actionable_findings: usize,
     pub qa_runs: usize,
     pub passed_qa_runs: usize,
     pub failed_qa_runs: usize,
@@ -93,28 +94,26 @@ pub fn is_actionable_review_finding(finding: &Value) -> bool {
 fn is_test_file_path(path: &str) -> bool {
     let mut segments = path.trim_start_matches("./").rsplit('/');
     let file_name = segments.next().unwrap_or_default();
+    // Swift target names may end in Tests, but a feature under Sources can too.
+    let inside_swift_sources = path.split('/').any(|part| part == "Sources");
     let test_directory = segments.any(|segment| {
         matches!(
             segment.to_ascii_lowercase().as_str(),
             "test" | "tests" | "spec" | "__tests__" | "__mocks__" | "fixtures"
-        ) || segment.ends_with("Tests")
+        ) || (segment.ends_with("Tests") && !inside_swift_sources)
     });
     let name = file_name.to_ascii_lowercase();
-    let (stem, extension) = name.rsplit_once('.').unwrap_or((&name, ""));
-    let swift_test = extension == "swift" && {
-        let original_stem = file_name
-            .rsplit_once('.')
-            .map_or(file_name, |(stem, _)| stem);
-        original_stem.ends_with("Tests") || original_stem.ends_with("Test")
-    };
+    let stem = name
+        .rsplit_once('.')
+        .map_or(name.as_str(), |(stem, _)| stem);
     test_directory
+        || matches!(name.as_str(), "tests.rs" | "tests.py" | "conftest.py")
         || name.contains(".test.")
         || name.contains(".spec.")
         || name.starts_with("test_")
         || stem.ends_with("_test")
         || stem.ends_with("_tests")
         || stem.ends_with("_spec")
-        || swift_test
 }
 
 pub fn build_review_intent_diagnostic(
@@ -127,6 +126,15 @@ pub fn build_review_intent_diagnostic(
     let intent_summary = change_description.trim();
     let intent_captured = !intent_summary.is_empty();
     let high_risk_findings = findings
+        .iter()
+        .filter(|finding| {
+            matches!(
+                finding.get("severity").and_then(Value::as_str),
+                Some("critical" | "high")
+            )
+        })
+        .count();
+    let actionable_findings = findings
         .iter()
         .filter(|finding| is_actionable_review_finding(finding))
         .count();
@@ -162,10 +170,10 @@ pub fn build_review_intent_diagnostic(
     if !complete_review_coverage {
         gaps.push("Deterministic source-review coverage is incomplete.".to_string());
     }
-    if high_risk_findings > 0 {
+    if actionable_findings > 0 {
         gaps.push(format!(
-            "{high_risk_findings} actionable finding{} require disposition and executable re-check.",
-            if high_risk_findings == 1 { "" } else { "s" }
+            "{actionable_findings} actionable finding{} awaiting disposition and executable re-check.",
+            if actionable_findings == 1 { "" } else { "s" }
         ));
     }
     if qa_runs.is_empty() {
@@ -188,7 +196,7 @@ pub fn build_review_intent_diagnostic(
             "missing_intent",
             "Capture the original goal before judging whether the change satisfies it.",
         )
-    } else if !complete_review_coverage || high_risk_findings > 0 || failed_qa_runs > 0 {
+    } else if !complete_review_coverage || actionable_findings > 0 || failed_qa_runs > 0 {
         (
             "evidence_conflict",
             "Recorded review or runtime evidence still conflicts with the stated intent.",
@@ -226,6 +234,7 @@ pub fn build_review_intent_diagnostic(
             changed_paths: changed_files.len(),
             findings: findings.len(),
             high_risk_findings,
+            actionable_findings,
             qa_runs: qa_runs.len(),
             passed_qa_runs,
             failed_qa_runs,
@@ -249,12 +258,12 @@ pub fn build_review_intent_diagnostic(
                 id: "review".into(),
                 label: "Source review".into(),
                 detail: format!(
-                    "{} findings across {} changed paths; {} high risk.",
+                    "{} findings across {} changed paths; {} actionable.",
                     findings.len(),
                     changed_files.len(),
-                    high_risk_findings
+                    actionable_findings
                 ),
-                status: if complete_review_coverage && high_risk_findings == 0 {
+                status: if complete_review_coverage && actionable_findings == 0 {
                     "done"
                 } else {
                     "warning"
@@ -375,7 +384,8 @@ mod tests {
             &[],
             true,
         );
-        assert_eq!(runtime.signals.high_risk_findings, 1);
+        assert_eq!(runtime.signals.high_risk_findings, 0);
+        assert_eq!(runtime.signals.actionable_findings, 1);
         let test_only = build_review_intent_diagnostic(
             "Forward the pagination limit",
             &["list-client.test.ts".into()],
@@ -383,7 +393,7 @@ mod tests {
             &[],
             true,
         );
-        assert_eq!(test_only.signals.high_risk_findings, 0);
+        assert_eq!(test_only.signals.actionable_findings, 0);
     }
 
     #[test]

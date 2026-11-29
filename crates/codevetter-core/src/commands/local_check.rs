@@ -463,11 +463,16 @@ pub async fn preflight_local_check(
         if !runtime_prerequisites_ready(receipt.as_ref().ok()) {
             prerequisites_ready = false;
             limitations.push(match receipt.as_ref().err() {
-                Some(error) => format!(
-                    "Executable prerequisites are unavailable for {}: {error}",
-                    target.adapter
-                ),
-                None => format!(
+                Some(error)
+                    if error
+                        .starts_with(crate::commands::performance_bridge::RUNTIME_UNAVAILABLE) =>
+                {
+                    format!(
+                        "Executable prerequisites are unavailable for {}: {error}",
+                        target.adapter
+                    )
+                }
+                _ => format!(
                     "Executable prerequisites are unavailable for {}",
                     target.adapter
                 ),
@@ -1660,6 +1665,8 @@ mod tests {
             "src/contests/score.ts",
             "apps/macos/Sources/Latest.swift",
             "apps/macos/Sources/Contest.swift",
+            "apps/macos/Sources/Network/SpeedTest.swift",
+            "apps/macos/Sources/Features/ABTests/Probe.swift",
             "src/testing/harness.ts",
             "crates/core/src/latest.rs",
             "apps/macos/Sources/AttestationView.swift",
@@ -1682,6 +1689,9 @@ mod tests {
             review_finding("medium", 1.0, "src/duration.test.ts", "qualified"),
             review_finding("medium", 1.0, "tests/access.rs", "qualified"),
             review_finding("medium", 1.0, "pkg/store_test.go", "qualified"),
+            review_finding("medium", 1.0, "src/module/tests.rs", "qualified"),
+            review_finding("medium", 1.0, "app/tests.py", "qualified"),
+            review_finding("medium", 1.0, "app/conftest.py", "qualified"),
             review_finding("medium", 1.0, "web/__tests__/list.tsx", "qualified"),
             review_finding("medium", 1.0, "__tests__/list.tsx", "qualified"),
             review_finding("medium", 1.0, "src/commands/semantic_tests.rs", "qualified"),
@@ -1691,12 +1701,7 @@ mod tests {
                 "apps/macos/CodeVetterUITests/CodeVetterUITests.swift",
                 "qualified",
             ),
-            review_finding(
-                "medium",
-                1.0,
-                "Sources/AppTests/FlowTest.swift",
-                "qualified",
-            ),
+            review_finding("medium", 1.0, "Tests/AppTests/FlowTest.swift", "qualified"),
             review_finding("medium", 1.0, "lib/parser_spec.rb", "qualified"),
             review_finding("medium", 1.0, "   ", "qualified"),
             review_finding("medium", 0.5, "src/duration.ts", "qualified"),
