@@ -11,7 +11,9 @@
 //! Result rows live in `repo_unpacked_reports`. Inventory is stored alongside
 //! the synthesised brief so the UI can re-render without re-paying LLM cost.
 
+use crate::agent::DEFAULT_AGENT_EXECUTOR;
 use crate::commands::cli_stream::{run_cli_prompt_streaming, CliStreamContext};
+use crate::commands::review::agent_cli_label;
 use crate::commands::unpack_analysis::{
     build_history_brief, build_history_brief_with_previews, build_repo_graph_with_previews,
     build_repo_health, build_repo_health_with_previews, build_source_preview_cache,
@@ -132,7 +134,8 @@ pub async fn synthesize_unpack_report(
     agent: Option<String>,
     model: Option<String>,
 ) -> Result<Value, String> {
-    let agent = agent.unwrap_or_else(|| "claude".to_string());
+    let agent = agent.unwrap_or_else(|| DEFAULT_AGENT_EXECUTOR.to_string());
+    agent_cli_label(&agent)?;
     let model_trimmed = model
         .as_deref()
         .map(str::trim)
@@ -184,6 +187,7 @@ async fn run_unpack_synthesis(
     started: std::time::Instant,
     preserve_inventory_on_failure: bool,
 ) -> Result<Value, String> {
+    let cli_cmd = agent_cli_label(&agent)?;
     emit_unpack_progress(
         &app,
         &report_id,
@@ -193,15 +197,6 @@ async fn run_unpack_synthesis(
     );
 
     let prompt = build_synthesis_prompt(&inventory);
-
-    let cli_cmd = match agent.as_str() {
-        "gemini" => "gemini",
-        "codex" => "codex",
-        "grok" => "grok",
-        "cursor" => "cursor",
-        "command-code" => "cmd",
-        _ => "claude",
-    };
 
     let stream_ctx = CliStreamContext {
         app: app.clone(),
@@ -1786,7 +1781,7 @@ pub async fn ask_unpack_report(
     if question.is_empty() {
         return Err("Question is empty.".to_string());
     }
-    let agent = agent.unwrap_or_else(|| "claude".to_string());
+    let agent = agent.unwrap_or_else(|| DEFAULT_AGENT_EXECUTOR.to_string());
     let model_trimmed = model
         .as_deref()
         .map(str::trim)

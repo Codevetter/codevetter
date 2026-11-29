@@ -1,6 +1,7 @@
 #[path = "codevetter/learning.rs"]
 mod codevetter_learning;
 
+use codevetter_core::agent::DEFAULT_AGENT_EXECUTOR;
 use codevetter_core::application::verification_service::{
     run_verification_command, VerificationCommand, VerificationOperation, VerificationProgress,
     VerificationResult,
@@ -150,7 +151,7 @@ Options:
   --request-id <id>  Correlate the versioned command, progress, cancellation, and receipt
   --spec <path>    Repo-relative Markdown spec (repeatable)
   --requirement <id>  Requirement id explicitly bound to correctness (repeatable)
-  --agent <name>   Review executor: claude, gemini, codex, or cross; fix executor: claude or codex
+  --agent <name>   Review executor: codex (default), claude, gemini, or cross (Claude + Codex); fix executor: claude or codex
   --test-adapter <adapter>  Explicit correctness adapter
   --test-target <path>      Explicit correctness target
   --test-name <name>        Optional exact correctness test name
@@ -3966,7 +3967,7 @@ fn parse_check(
     let mut task = None;
     let mut spec_paths = Vec::new();
     let mut selected_requirement_ids = Vec::new();
-    let mut review_agent = "claude".to_string();
+    let mut review_agent = DEFAULT_AGENT_EXECUTOR.to_string();
     let mut test_adapter = None;
     let mut test_target = None;
     let mut test_name = None;

@@ -57,7 +57,7 @@ fn default_true() -> bool {
     true
 }
 fn default_provider() -> String {
-    "claude".to_string()
+    crate::agent::DEFAULT_AGENT_EXECUTOR.to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -740,8 +740,22 @@ async fn synthesize_verdict(
 ) -> Result<Synthesis, String> {
     let prompt = build_synthesis_prompt(branch, agent_steps, test_result);
     let raw = match provider {
-        "codex" => spawn_oneshot("codex", &["exec", "--json"], &prompt).await?,
-        _ => spawn_oneshot("claude", &["-p", "--output-format", "text"], &prompt).await?,
+        "codex" => {
+            spawn_oneshot(
+                "codex",
+                &[
+                    "exec",
+                    "--sandbox",
+                    "read-only",
+                    "--skip-git-repo-check",
+                    "-",
+                ],
+                &prompt,
+            )
+            .await?
+        }
+        "claude" => spawn_oneshot("claude", &["-p", "--output-format", "text"], &prompt).await?,
+        _ => return Err(format!("Unsupported sandbox agent executor `{provider}`.")),
     };
     parse_synthesis(&raw)
 }
@@ -1006,6 +1020,20 @@ fn failed_result(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandbox_defaults_to_codex() {
+        let options: SandboxOptions = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(options.provider, "codex");
+    }
+
+    #[tokio::test]
+    async fn sandbox_rejects_an_unknown_synthesis_executor() {
+        let error = synthesize_verdict("unknown", "test", &[], None)
+            .await
+            .unwrap_err();
+        assert!(error.contains("Unsupported sandbox agent executor"));
+    }
 
     #[tokio::test]
     async fn discovers_npm_test_from_scripts() {

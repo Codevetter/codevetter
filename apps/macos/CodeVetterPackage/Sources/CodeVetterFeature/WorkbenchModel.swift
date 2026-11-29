@@ -55,7 +55,7 @@ public final class WorkbenchModel {
   public var change = "main...HEAD"
   var reviewScopeIsPinned = false
   public var task = ""
-  public var reviewAgent = "claude"
+  public var reviewAgent = "codex"
   public var choosingRepository = false
   public var choosingSpecs = false
   public var specPaths: [String] = []
@@ -209,7 +209,7 @@ public final class WorkbenchModel {
   public var onboardingReceipt: OnboardingReceipt?
   public var onboardingPresented = false
   public var onboardingStep = 0
-  public var onboardingDefaultAdapter = "claude-code"
+  public var onboardingDefaultAdapter = "codex"
   public var onboardingLoading = false
   public var onboardingIssue: String?
   public var settingsReceipt: NativeSettingsReceipt?

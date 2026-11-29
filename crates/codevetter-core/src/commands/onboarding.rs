@@ -79,7 +79,7 @@ fn onboarding_receipt(
         .into_iter()
         .find(|setting| setting.key == "default_adapter")
         .map(|setting| setting.value)
-        .unwrap_or_else(|| "claude-code".to_string());
+        .unwrap_or_else(|| crate::agent::DEFAULT_AGENT_EXECUTOR.to_string());
     let tools = [
         (
             "codex",
@@ -152,6 +152,7 @@ mod tests {
         let receipt = inspect_onboarding(Some(&connection)).expect("receipt");
 
         assert!(receipt.completed);
+        assert_eq!(receipt.default_adapter, "codex");
         assert_eq!(receipt.completion_source, "shared_tauri_native_preference");
         assert!(receipt
             .tools

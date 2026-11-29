@@ -48,7 +48,7 @@ pub fn attach_coordinator_binding(evidence: &mut Value, binding: &str) -> Result
 pub fn missing_executors() -> Vec<String> {
     ["claude", "codex"]
         .into_iter()
-        .filter(|agent| !Path::new(&resolve_agent_cli_path(agent)).is_file())
+        .filter(|agent| !resolve_agent_cli_path(agent).is_ok_and(|path| Path::new(&path).is_file()))
         .map(str::to_string)
         .collect()
 }

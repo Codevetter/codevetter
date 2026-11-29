@@ -14,7 +14,7 @@ public struct VerificationRequest: Sendable {
     repositoryPath: String,
     change: String,
     task: String,
-    reviewAgent: String = "claude",
+    reviewAgent: String = "codex",
     specPaths: [String] = [],
     selectedRequirementIDs: [String] = []
   ) {

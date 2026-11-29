@@ -1,3 +1,4 @@
+use crate::agent::DEFAULT_AGENT_EXECUTOR;
 use crate::db::queries::{self, ActivityInput, LocalReviewInput};
 use crate::talk;
 use crate::DbState;
@@ -1929,7 +1930,7 @@ pub async fn run_cli_review_core(
     standards_pack: Option<String>,
 ) -> Result<Value, String> {
     ensure_review_author()?;
-    let agent = agent.unwrap_or_else(|| "claude".to_string());
+    let agent = agent.unwrap_or_else(|| DEFAULT_AGENT_EXECUTOR.to_string());
     if !matches!(agent.as_str(), "claude" | "gemini" | "codex") {
         return Err(format!(
             "Unsupported review executor `{agent}`. Choose `claude`, `gemini`, or `codex`."
@@ -2934,7 +2935,9 @@ pub async fn fix_findings(
     findings: Vec<Value>,
     agent: Option<String>,
 ) -> Result<Value, String> {
-    let agent = agent.unwrap_or_else(|| "claude".to_string());
+    let agent = agent
+        .filter(|value| matches!(value.as_str(), "claude" | "gemini"))
+        .ok_or("This legacy fix workflow requires an explicit Claude or Gemini executor. For Codex, use an isolated fix attempt.")?;
     let start_time = std::time::Instant::now();
 
     // Try to create a worktree for isolated fixes; fall back to main repo on failure
@@ -3033,10 +3036,7 @@ pub async fn fix_findings(
         result
     };
 
-    let cli_cmd = match agent.as_str() {
-        "gemini" => "gemini",
-        _ => "claude",
-    };
+    let cli_cmd = agent_cli_label(&agent)?;
     let cli_path = resolve_cli_path(cli_cmd);
 
     // Spawn in a blocking thread so we don't block the Tauri event loop
@@ -3367,12 +3367,13 @@ pub async fn revert_diff_hunk(
     }))
 }
 
-pub(crate) fn resolve_agent_cli_path(agent: &str) -> String {
-    match agent {
+pub(crate) fn resolve_agent_cli_path(agent: &str) -> Result<String, String> {
+    let label = agent_cli_label(agent)?;
+    Ok(match agent {
         "cursor" => {
             let cursor_agent = resolve_cli_path("cursor-agent");
             if std::path::Path::new(&cursor_agent).is_file() {
-                return cursor_agent;
+                return Ok(cursor_agent);
             }
             resolve_cli_path("agent")
         }
@@ -3380,27 +3381,25 @@ pub(crate) fn resolve_agent_cli_path(agent: &str) -> String {
             for name in ["cmd", "command-code", "commandcode", "cmdc"] {
                 let candidate = resolve_cli_path(name);
                 if std::path::Path::new(&candidate).is_file() {
-                    return candidate;
+                    return Ok(candidate);
                 }
             }
             resolve_cli_path("cmd")
         }
-        "codex" => resolve_cli_path("codex"),
-        "grok" => resolve_cli_path("grok"),
-        "gemini" => resolve_cli_path("gemini"),
-        _ => resolve_cli_path("claude"),
-    }
+        _ => resolve_cli_path(label),
+    })
 }
 
-pub(crate) fn agent_cli_label(agent: &str) -> &'static str {
-    match agent {
+pub(crate) fn agent_cli_label(agent: &str) -> Result<&'static str, String> {
+    Ok(match agent {
         "gemini" => "gemini",
         "codex" => "codex",
         "grok" => "grok",
         "cursor" => "cursor",
         "command-code" => "cmd",
-        _ => "claude",
-    }
+        "claude" | "claude-code" => "claude",
+        _ => return Err(format!("Unsupported agent executor `{agent}`.")),
+    })
 }
 
 pub(crate) fn unwrap_agent_envelope(agent: &str, raw: &str) -> String {
@@ -3569,6 +3568,15 @@ pub async fn get_standards_pack_usage(db: State<'_, DbState>) -> Result<Value, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_executor_resolution_requires_a_known_name() {
+        assert_eq!(agent_cli_label("codex").unwrap(), "codex");
+        assert_eq!(agent_cli_label("claude").unwrap(), "claude");
+        assert_eq!(agent_cli_label("claude-code").unwrap(), "claude");
+        assert!(resolve_agent_cli_path("").is_err());
+        assert!(resolve_agent_cli_path("unknown").is_err());
+    }
 
     /// Generate CodeVetter's public-benchmark comparator outputs by running
     /// every `benchmarks/public-catch-rate/cases/<id>/` through the REAL production review

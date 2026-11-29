@@ -1596,7 +1596,7 @@ fn check_parser_supports_discovery_and_explicit_benchmark_targets() {
         arguments.request_id.as_deref(),
         Some("native-review-fixture")
     );
-    assert_eq!(arguments.review_agent, "claude");
+    assert_eq!(arguments.review_agent, "codex");
     assert_eq!(
         arguments.spec_paths,
         vec![
