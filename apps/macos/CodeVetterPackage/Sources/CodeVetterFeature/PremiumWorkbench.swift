@@ -1826,7 +1826,7 @@ struct ReviewIntentDiagnosticView: View {
     return VStack(alignment: .leading, spacing: 9) {
       LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], spacing: 8) {
         diagnosticMetric("FINDINGS", text(signals, "findings") ?? "0")
-        diagnosticMetric("HIGH RISK", text(signals, "high_risk_findings") ?? "0")
+        diagnosticMetric("ACTIONABLE", text(signals, "high_risk_findings") ?? "0")
       }
       DisclosureGroup(isExpanded: $showsSignalDetails) {
         HStack(spacing: 8) {

@@ -1657,6 +1657,9 @@ mod tests {
     fn shipped_code_paths_that_resemble_tests_remain_actionable() {
         for path in [
             "src/contest.ts",
+            "src/contests/score.ts",
+            "apps/macos/Sources/Latest.swift",
+            "apps/macos/Sources/Contest.swift",
             "src/testing/harness.ts",
             "crates/core/src/latest.rs",
             "apps/macos/Sources/AttestationView.swift",

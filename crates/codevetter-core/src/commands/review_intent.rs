@@ -91,16 +91,22 @@ pub fn is_actionable_review_finding(finding: &Value) -> bool {
 }
 
 fn is_test_file_path(path: &str) -> bool {
-    let lower = path.trim_start_matches("./").to_ascii_lowercase();
-    let mut segments = lower.split('/').collect::<Vec<_>>();
-    let name = segments.pop().unwrap_or_default();
-    let test_directory = segments.iter().any(|segment| {
+    let mut segments = path.trim_start_matches("./").rsplit('/');
+    let file_name = segments.next().unwrap_or_default();
+    let test_directory = segments.any(|segment| {
         matches!(
-            *segment,
-            "test" | "spec" | "__tests__" | "__mocks__" | "fixtures"
-        ) || segment.ends_with("tests")
+            segment.to_ascii_lowercase().as_str(),
+            "test" | "tests" | "spec" | "__tests__" | "__mocks__" | "fixtures"
+        ) || segment.ends_with("Tests")
     });
-    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let name = file_name.to_ascii_lowercase();
+    let (stem, extension) = name.rsplit_once('.').unwrap_or((&name, ""));
+    let swift_test = extension == "swift" && {
+        let original_stem = file_name
+            .rsplit_once('.')
+            .map_or(file_name, |(stem, _)| stem);
+        original_stem.ends_with("Tests") || original_stem.ends_with("Test")
+    };
     test_directory
         || name.contains(".test.")
         || name.contains(".spec.")
@@ -108,7 +114,7 @@ fn is_test_file_path(path: &str) -> bool {
         || stem.ends_with("_test")
         || stem.ends_with("_tests")
         || stem.ends_with("_spec")
-        || (name.ends_with(".swift") && (stem.ends_with("tests") || stem.ends_with("test")))
+        || swift_test
 }
 
 pub fn build_review_intent_diagnostic(
@@ -158,7 +164,7 @@ pub fn build_review_intent_diagnostic(
     }
     if high_risk_findings > 0 {
         gaps.push(format!(
-            "{high_risk_findings} high-risk finding{} require disposition and executable re-check.",
+            "{high_risk_findings} actionable finding{} require disposition and executable re-check.",
             if high_risk_findings == 1 { "" } else { "s" }
         ));
     }

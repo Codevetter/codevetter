@@ -30,8 +30,9 @@ ten active external users, three team pilots, or complete authenticated
 multi-provider trials. Those missing outcomes must not be inferred from owner
 dogfood, synthetic corpora, or local qualification.
 
-New work should be limited to core verification reliability, regressions,
-security, maintenance, and evidence requested by real users. Agent Island stays
+Since 2026-11-29, the growth plan in [#466](https://github.com/Codevetter/codevetter/issues/466)
+covers onboarding, core verification reliability, and distribution. Security,
+maintenance, and evidence requested by real users remain in scope. Agent Island stays
 opt-in, authenticated provider comparisons remain claim-closed, and no hosted
 profiling or production-load system should be added until external pull and a
 separately approved safety design justify renewed investment.
