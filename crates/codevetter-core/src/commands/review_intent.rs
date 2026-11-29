@@ -98,15 +98,21 @@ fn is_test_file_path(path: &str) -> bool {
     // Swift target names may end in Tests, but a feature under Sources can too.
     let swift_test_target =
         name.ends_with(".swift") && !path.split('/').any(|part| part == "Sources");
-    let test_directory = segments.any(|segment| {
-        matches!(
-            segment.to_ascii_lowercase().as_str(),
-            "test" | "tests" | "spec" | "__tests__" | "__mocks__" | "fixtures"
-        ) || (segment.ends_with("Tests") && swift_test_target)
-    });
     let stem = name
         .rsplit_once('.')
         .map_or(name.as_str(), |(stem, _)| stem);
+    let test_directory = segments.any(|segment| {
+        let lower = segment.to_ascii_lowercase();
+        matches!(
+            lower.as_str(),
+            "test" | "tests" | "spec" | "__tests__" | "__mocks__" | "fixtures"
+        ) || ["_tests", "-tests", ".tests"]
+            .into_iter()
+            .any(|suffix| lower.ends_with(suffix))
+            || (swift_test_target
+                && (segment.ends_with("Tests")
+                    || (lower == "qa" && (stem.ends_with("test") || stem.ends_with("tests")))))
+    });
     test_directory
         || matches!(name.as_str(), "tests.rs" | "tests.py" | "conftest.py")
         || name.contains(".test.")

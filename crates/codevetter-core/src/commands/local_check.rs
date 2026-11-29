@@ -528,16 +528,11 @@ pub async fn preflight_local_check(
         if !runtime_prerequisites_ready(receipt.as_ref().ok()) {
             prerequisites_ready = false;
             limitations.push(match receipt.as_ref().err() {
-                Some(error)
-                    if error
-                        .starts_with(crate::commands::performance_bridge::RUNTIME_UNAVAILABLE) =>
-                {
-                    format!(
-                        "Executable prerequisites are unavailable for {}: {error}",
-                        target.adapter
-                    )
-                }
-                _ => format!(
+                Some(error) => format!(
+                    "Executable prerequisites are unavailable for {}: {error}",
+                    target.adapter
+                ),
+                None => format!(
                     "Executable prerequisites are unavailable for {}",
                     target.adapter
                 ),
@@ -1370,18 +1365,28 @@ async fn run_runtime(
     let output = tokio::time::timeout(RUNTIME_DEADLINE, command.output())
         .await
         .map_err(|_| "Local runtime exceeded the 10 minute orchestration deadline".to_string())?
-        .map_err(|error| format!("Could not start the local runtime: {error}"))?;
+        .map_err(|error| runtime_start_error(error.kind()))?;
     if output.stdout.len() > MAX_RUNTIME_OUTPUT_BYTES
         || output.stderr.len() > MAX_RUNTIME_OUTPUT_BYTES
     {
         return Err("Local runtime output exceeded the evidence bound".into());
     }
-    serde_json::from_slice(&output.stdout).map_err(|_| {
-        format!(
-            "Local runtime returned invalid JSON: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )
-    })
+    // Child stderr can contain checkout paths and arbitrary runner output.
+    serde_json::from_slice(&output.stdout)
+        .map_err(|_| "Local runtime output was not a valid JSON receipt.".into())
+}
+
+fn runtime_start_error(kind: std::io::ErrorKind) -> String {
+    match kind {
+        std::io::ErrorKind::NotFound => {
+            "Node.js is unavailable. Install Node.js and ensure that node is on CodeVetter’s PATH."
+        }
+        std::io::ErrorKind::PermissionDenied => {
+            "Could not start Node.js. Verify that node on CodeVetter’s PATH is executable."
+        }
+        _ => "Could not start the local Node.js runtime.",
+    }
+    .into()
 }
 
 fn resolve_runtime_cli() -> Result<PathBuf, String> {
@@ -1390,10 +1395,10 @@ fn resolve_runtime_cli() -> Result<PathBuf, String> {
     if source.is_file() {
         return source
             .canonicalize()
-            .map_err(|error| format!("Could not resolve the local runtime: {error}"));
+            .map_err(|_| "Could not resolve the local runtime source file.".into());
     }
     let executable = std::env::current_exe()
-        .map_err(|error| format!("Could not resolve the CodeVetter executable: {error}"))?;
+        .map_err(|_| "Could not locate the current CodeVetter executable.")?;
     crate::commands::performance_bridge::resolve_packaged_cli_path(&executable)
 }
 
@@ -1690,6 +1695,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn missing_or_inaccessible_node_has_package_independent_setup_guidance() {
+        use std::io::ErrorKind;
+
+        let missing = runtime_start_error(ErrorKind::NotFound);
+        assert!(missing.contains("Install Node.js") && missing.contains("PATH"));
+        let inaccessible = runtime_start_error(ErrorKind::PermissionDenied);
+        assert!(inaccessible.contains("executable") && inaccessible.contains("PATH"));
+    }
+
+    #[test]
     fn local_usage_requires_opt_in_and_proven_test_execution() {
         use super::super::{
             native_settings::LOCAL_CHECK_USAGE_SETTING, ops_status::inspect_ops_status,
@@ -1826,6 +1841,26 @@ mod tests {
                 "qualified",
             ),
             review_finding("medium", 1.0, "Tests/AppTests/FlowTest.swift", "qualified"),
+            review_finding("medium", 1.0, "QA/LoginTests.swift", "qualified"),
+            review_finding(
+                "medium",
+                1.0,
+                "packages/e2e-tests/src/checkout.ts",
+                "qualified",
+            ),
+            review_finding(
+                "medium",
+                1.0,
+                "crates/foo/integration_tests/helpers.rs",
+                "qualified",
+            ),
+            review_finding("medium", 1.0, "src/unit_tests/util.py", "qualified"),
+            review_finding(
+                "medium",
+                1.0,
+                "src/Payments.Tests/RefundService.cs",
+                "qualified",
+            ),
             review_finding("medium", 1.0, "lib/parser_spec.rb", "qualified"),
             review_finding("medium", 1.0, "   ", "qualified"),
             review_finding("medium", 0.5, "src/duration.ts", "qualified"),
