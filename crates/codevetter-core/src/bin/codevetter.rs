@@ -4235,6 +4235,12 @@ fn render_human_preflight(receipt: &LocalCheckPreflightReceipt) -> String {
         target(receipt.correctness_target.as_ref()),
         target(receipt.performance_target.as_ref()),
     );
+    for test in &receipt.independent_correctness_targets {
+        output.push_str(&format!(
+            "base-revision correctness target: {}\n",
+            target(Some(&test.target))
+        ));
+    }
     if let Some(spec) = receipt.spec_coverage.as_ref() {
         output.push_str(&format!(
             "specs: {} source(s), {} requirement(s), {} selected\n",
@@ -4269,6 +4275,15 @@ fn render_human_check(receipt: &LocalCheckReceipt) -> String {
         local_status_text(receipt.stages.optimization.status),
     );
     render_review_findings(&mut output, &receipt.stages.review.evidence);
+    for test in &receipt.independent_correctness {
+        if let Some(target) = &test.stage.target {
+            output.push_str(&format!(
+                "base-revision correctness: {} {}\n",
+                local_status_text(test.stage.status),
+                terminal_text(&target.target, 160)
+            ));
+        }
+    }
     if let Some(spec) = receipt.spec_coverage.as_ref() {
         let percent = |value: Option<u8>| {
             value

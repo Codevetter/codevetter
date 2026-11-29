@@ -86,6 +86,7 @@ fn fixture_local_check(verdict: LocalCheckVerdict) -> LocalCheckReceipt {
         limitations: Vec::new(),
     };
     LocalCheckReceipt {
+        independent_correctness: Vec::new(),
         schema_version: "codevetter.local-check/v1".into(),
         request_id: None,
         correctness_selection: None,
@@ -1942,6 +1943,7 @@ fn local_check_output_and_exit_codes_preserve_stage_meaning() {
     assert!(!findings_output.contains("Fourth finding"));
 
     let preflight = LocalCheckPreflightReceipt {
+        independent_correctness_targets: Vec::new(),
         schema_version: "codevetter.local-check-preflight/v1".into(),
         request_id: None,
         correctness_selection: None,

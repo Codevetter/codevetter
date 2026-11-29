@@ -32,8 +32,20 @@ fn focused_review_executes_correctness_skips_measurement_and_blocks_recursive_re
     std::fs::create_dir_all(repo.join("test")).unwrap();
     std::fs::create_dir(&bin).unwrap();
     std::fs::write(repo.join("source.mjs"), "export const value = 1;\n").unwrap();
-    std::fs::write(repo.join("test/source.test.mjs"),
-        "import test from 'node:test'; import assert from 'node:assert/strict'; import {value} from '../source.mjs'; test('candidate value', () => assert.equal(value, 2));\n").unwrap();
+    std::fs::write(
+        repo.join("visibility.mjs"),
+        "export const visibility = 'hidden';\n",
+    )
+    .unwrap();
+    std::fs::write(repo.join("test/source.acceptance.test.mjs"),
+        "import test from 'node:test'; import assert from 'node:assert/strict'; import {value} from '../source.mjs'; import {visibility} from '../visibility.mjs'; test('value and visibility across modules', () => assert.deepEqual([value, visibility], [2, 'visible']));\n").unwrap();
+    std::fs::write(repo.join("test/source.changed.test.mjs"),
+        "import test from 'node:test'; import assert from 'node:assert/strict'; import {value} from '../source.mjs'; test('changed test', () => assert.equal(value, 1));\n").unwrap();
+    std::fs::write(
+        repo.join("test/source.skipped.test.mjs"),
+        "import test from 'node:test'; test.skip('source check is disabled', () => {});\n",
+    )
+    .unwrap();
     std::fs::write(repo.join("test/source.performance.test.mjs"),
         "import {writeFileSync} from 'node:fs'; writeFileSync('PERF_RAN', 'unexpected'); throw new Error('must not profile');\n").unwrap();
     git(&repo, &["init", "--initial-branch", "main"]);
@@ -42,7 +54,15 @@ fn focused_review_executes_correctness_skips_measurement_and_blocks_recursive_re
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-m", "baseline"]);
     std::fs::write(repo.join("source.mjs"), "export const value = 2;\n").unwrap();
-    git(&repo, &["add", "source.mjs"]);
+    std::fs::write(
+        repo.join("visibility.mjs"),
+        "export const visibility = 'visible';\n",
+    )
+    .unwrap();
+    let happy_path = "import test from 'node:test'; import assert from 'node:assert/strict'; import {value} from '../source.mjs'; test('happy path', () => assert.ok(value > 0));\n";
+    std::fs::write(repo.join("test/source.test.mjs"), happy_path).unwrap();
+    std::fs::write(repo.join("test/source.changed.test.mjs"), happy_path).unwrap();
+    git(&repo, &["add", "."]);
     git(&repo, &["commit", "-m", "candidate"]);
 
     // A local fixture executor verifies the worker role without any provider call.
@@ -58,7 +78,7 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
         &std::env::var_os("PATH").unwrap_or_default(),
     )))
     .unwrap();
-    let command = || {
+    let command = |range| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_codevetter"));
         // This isolated author fixture uses only the fake executor above. The
         // blocked cases explicitly restore the worker marker below.
@@ -70,7 +90,7 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
             .args([
                 "check",
                 "--range",
-                "HEAD^..HEAD",
+                range,
                 "--task",
                 "Preserve the candidate value",
                 "--test-adapter",
@@ -84,7 +104,25 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
             ]);
         cmd
     };
-    let output = command().output().expect("focused check");
+    let preflight = command("HEAD^..HEAD").arg("--preflight").output().unwrap();
+    assert!(preflight.status.success());
+    let preflight: Value = serde_json::from_slice(&preflight.stdout).unwrap();
+    let planned = preflight["independent_correctness_targets"]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        planned.len(),
+        2,
+        "skip changed tests and the performance test"
+    );
+    assert_eq!(
+        planned[0]["target"]["target"],
+        "test/source.acceptance.test.mjs"
+    );
+    assert_eq!(planned[0]["target"]["source"], "base_revision");
+    assert!(!calls.exists(), "preflight must not execute the review");
+
+    let output = command("HEAD^..HEAD").output().expect("focused check");
     assert!(
         output.status.success(),
         "stdout={} stderr={}",
@@ -94,14 +132,53 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
     let receipt: Value = serde_json::from_slice(&output.stdout).expect("canonical receipt");
     assert_eq!(receipt["verdict"], "passed_with_limits");
     assert_eq!(receipt["stages"]["correctness"]["status"], "passed");
+    assert_eq!(receipt["independent_correctness"][0]["status"], "passed");
+    assert_eq!(
+        receipt["independent_correctness"][0]["base_blob"],
+        planned[0]["base_blob"]
+    );
+    assert_eq!(
+        receipt["independent_correctness"][1]["status"],
+        "no_confidence"
+    );
     assert_eq!(receipt["stages"]["performance"]["status"], "skipped");
     assert_eq!(receipt["stages"]["optimization"]["status"], "skipped");
     assert!(receipt["stages"]["performance"]["target"].is_null());
     assert!(!repo.join("PERF_RAN").exists());
+    std::fs::write(
+        repo.join("visibility.mjs"),
+        "export const visibility = 'default';\n",
+    )
+    .unwrap();
+    git(&repo, &["add", "visibility.mjs"]);
+    git(&repo, &["commit", "-m", "regress visibility"]);
+    let wrong = command("HEAD~2..HEAD").output().unwrap();
+    assert_eq!(wrong.status.code(), Some(1));
+    let receipt: Value = serde_json::from_slice(&wrong.stdout).unwrap();
+    assert_eq!(receipt["verdict"], "failed");
+    assert_eq!(receipt["stages"]["review"]["status"], "completed");
+    assert_eq!(
+        receipt["stages"]["correctness"]["evidence"]["terminal"]["exit_code"],
+        0
+    );
+    assert_eq!(receipt["stages"]["correctness"]["status"], "failed");
+    assert_eq!(receipt["independent_correctness"][0]["status"], "failed");
+    assert_eq!(
+        receipt["independent_correctness"][0]["base_blob"],
+        planned[0]["base_blob"]
+    );
+    assert_eq!(
+        receipt["independent_correctness"][0]["evidence"]["capture"]["selection"]["failed_tests"],
+        1
+    );
+
     let prior_calls = std::fs::read(&calls).expect("fixture review executed");
     assert!(!prior_calls.is_empty());
 
-    let blocked = command().env("CODEVETTER_REVIEWER", "1").output().unwrap();
+    let blocked = command("HEAD~2..HEAD")
+        .env("CODEVETTER_REVIEWER", "1")
+        .output()
+        .unwrap();
     assert!(!blocked.status.success());
     assert!(String::from_utf8_lossy(&blocked.stderr).contains("cannot launch nested"));
     assert_eq!(std::fs::read(&calls).unwrap(), prior_calls);

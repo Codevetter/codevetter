@@ -947,7 +947,7 @@ fn assess_check_priority(
     priority
 }
 
-fn priority_source_path(path: &str) -> bool {
+pub(crate) fn priority_source_path(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     safe_relative(path)
         && !excluded_path(path)

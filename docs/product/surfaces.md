@@ -60,6 +60,14 @@ correctness verdict, defect probability, or approval. Preflight and saved checks
 preserve the selected plan and candidate in `correctness_selection`; an explicit
 target retains explicit selection authority.
 
+For an exact change, `check` can also run up to two relevant Node test files
+whose checkout bytes match blobs in the base revision. A completed failure
+from one of these tests fails correctness even if the primary test passes.
+Preflight lists the additional targets, and the saved receipt retains each
+base blob, runtime result, and duration in `independent_correctness`. Tests
+that do not produce a completed test result are reported as unverified.
+Requirement coverage still uses the primary test selected for the spec.
+
 Attach caller-reported outcomes to an existing persisted local-check run:
 
 ```bash
