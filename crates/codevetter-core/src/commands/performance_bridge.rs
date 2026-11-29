@@ -660,7 +660,9 @@ fn resolve_headless_cli_path() -> Result<PathBuf, String> {
 /// Environment override for the runtime directory (the folder holding
 /// `cli.mjs`). Lets a copied or relocated CLI binary use an explicit runtime.
 pub(crate) const RUNTIME_DIR_ENV: &str = "CODEVETTER_RUNTIME_DIR";
-pub(crate) const RUNTIME_UNAVAILABLE: &str = "The packaged local runtime is unavailable";
+// The installation guidance classifier recognizes this prefix.
+pub(crate) const RUNTIME_UNAVAILABLE: &str =
+    "The packaged local performance runtime is unavailable";
 
 /// Locate the packaged runtime for an executable. Checks the app-bundle,
 /// `resources/` and sibling layouts beside the canonical executable and then
