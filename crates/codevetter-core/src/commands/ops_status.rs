@@ -18,8 +18,17 @@ pub struct OpsStatusReceipt {
     pub billing: OpsBillingStatus,
     pub webhook: OpsWebhookStatus,
     pub observability: Vec<TaskTypeStats>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_check_usage: Option<LocalCheckUsage>,
     pub excluded_sensitive_keys: Vec<String>,
     pub limitations: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LocalCheckUsage {
+    pub enabled: bool,
+    pub user_checks: u64,
+    pub qa_checks: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -75,6 +84,11 @@ pub fn inspect_ops_status(
         )
     };
 
+    let local_check_usage = connection
+        .map(|connection| read_local_check_usage(connection, window_days))
+        .transpose()
+        .map_err(|error| format!("read local check counts: {error}"))?
+        .flatten();
     Ok(OpsStatusReceipt {
         schema_version: OPS_STATUS_SCHEMA_VERSION.to_string(),
         generated_at: chrono::Utc::now().to_rfc3339(),
@@ -83,6 +97,7 @@ pub fn inspect_ops_status(
         billing,
         webhook,
         observability,
+        local_check_usage,
         excluded_sensitive_keys: vec![
             "anthropic_admin_key".to_string(),
             "openai_admin_key".to_string(),
@@ -98,6 +113,38 @@ pub fn inspect_ops_status(
                 .to_string(),
         ],
     })
+}
+
+fn read_local_check_usage(
+    connection: &Connection,
+    window_days: u32,
+) -> rusqlite::Result<Option<LocalCheckUsage>> {
+    let has_table = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'local_check_usage')",
+        [],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if !has_table {
+        return Ok(None);
+    }
+    let enabled = crate::db::queries::get_preference(
+        connection,
+        super::native_settings::LOCAL_CHECK_USAGE_SETTING,
+    )?
+    .as_deref()
+        == Some("true");
+    connection.query_row(
+        "SELECT coalesce(sum(user_checks), 0), coalesce(sum(qa_checks), 0)
+         FROM local_check_usage WHERE day BETWEEN date('now', ?1) AND date('now')",
+        [format!("-{} days", window_days - 1)],
+        |row| {
+            Ok(Some(LocalCheckUsage {
+                enabled,
+                user_checks: row.get(0)?,
+                qa_checks: row.get(1)?,
+            }))
+        },
+    )
 }
 
 #[cfg(test)]

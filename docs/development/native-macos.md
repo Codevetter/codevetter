@@ -95,6 +95,14 @@ URLs, provider responses, absolute paths, live billing refreshes, webhook
 sends, configuration writes, and agent/MCP authority remain outside this
 contract.
 
+To opt into the local check counter, run
+`codevetter settings --set local_check_usage_enabled=true`. Use
+`codevetter ops --window-days 7` to read completed checks with verified
+Node test or Vitest execution for the last seven UTC calendar days. Set
+`CODEVETTER_USAGE_CLASS=qa` when running a check for QA. The report shows QA
+separately. The counter stores dates and totals on the device and defaults to
+off. Disabling it stops collection from that point forward.
+
 The first native Repo Unpack slice is checked at
 `evidence/performance/native-unpack-benchmark.json`. A canonical fixture with
 100 stored snapshots, 700 graph nodes, and 1,000 root tree rows decodes in
