@@ -1365,18 +1365,35 @@ async fn run_runtime(
     let output = tokio::time::timeout(RUNTIME_DEADLINE, command.output())
         .await
         .map_err(|_| "Local runtime exceeded the 10 minute orchestration deadline".to_string())?
-        .map_err(|error| format!("Could not start the local runtime: {error}"))?;
+        .map_err(|error| runtime_start_error(error.kind()))?;
     if output.stdout.len() > MAX_RUNTIME_OUTPUT_BYTES
         || output.stderr.len() > MAX_RUNTIME_OUTPUT_BYTES
     {
         return Err("Local runtime output exceeded the evidence bound".into());
     }
+    // Child stderr can contain checkout paths and arbitrary runner output.
     serde_json::from_slice(&output.stdout).map_err(|_| {
+        let exit = output
+            .status
+            .code()
+            .map_or_else(String::new, |code| format!(" (exit code {code})"));
         format!(
-            "Local runtime returned invalid JSON: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+            "Local runtime output was not a valid JSON receipt{exit}. Verify the supported Node.js version and reinstall CodeVetter if the problem persists."
         )
     })
+}
+
+fn runtime_start_error(kind: std::io::ErrorKind) -> String {
+    match kind {
+        std::io::ErrorKind::NotFound => {
+            "Node.js is unavailable. Install Node.js and ensure that node is on CodeVetter’s PATH."
+        }
+        std::io::ErrorKind::PermissionDenied => {
+            "Could not start Node.js. Verify that node on CodeVetter’s PATH is executable."
+        }
+        _ => "Could not start the local Node.js runtime.",
+    }
+    .into()
 }
 
 fn resolve_runtime_cli() -> Result<PathBuf, String> {
@@ -1385,10 +1402,10 @@ fn resolve_runtime_cli() -> Result<PathBuf, String> {
     if source.is_file() {
         return source
             .canonicalize()
-            .map_err(|error| format!("Could not resolve the local runtime: {error}"));
+            .map_err(|_| "Could not resolve the local runtime source file.".into());
     }
     let executable = std::env::current_exe()
-        .map_err(|error| format!("Could not resolve the CodeVetter executable: {error}"))?;
+        .map_err(|_| "Could not locate the current CodeVetter executable.")?;
     crate::commands::performance_bridge::resolve_packaged_cli_path(&executable)
 }
 
@@ -1685,6 +1702,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn missing_or_inaccessible_node_has_package_independent_setup_guidance() {
+        use std::io::ErrorKind;
+
+        let missing = runtime_start_error(ErrorKind::NotFound);
+        assert!(missing.contains("Install Node.js") && missing.contains("PATH"));
+        let inaccessible = runtime_start_error(ErrorKind::PermissionDenied);
+        assert!(inaccessible.contains("executable") && inaccessible.contains("PATH"));
+    }
+
+    #[test]
     fn local_usage_requires_opt_in_and_proven_test_execution() {
         use super::super::{
             native_settings::LOCAL_CHECK_USAGE_SETTING, ops_status::inspect_ops_status,
@@ -1778,6 +1805,16 @@ mod tests {
     fn shipped_code_paths_that_resemble_tests_remain_actionable() {
         for path in [
             "src/contest.ts",
+            "src/contests/score.ts",
+            "src/features/ABTests/index.ts",
+            "apps/macos/Sources/Latest.swift",
+            "apps/macos/Sources/Contest.swift",
+            "apps/macos/Sources/Network/SpeedTest.swift",
+            "apps/macos/Sources/Features/ABTests/Probe.swift",
+            "MyApp/Features/ABTests/Probe.swift",
+            "MyApp/Screens/ABTests/VariantView.swift",
+            "apps/ios/MyApp/SpeedTests/Meter.swift",
+            "MyApp/features/ABTests/Probe.swift",
             "src/testing/harness.ts",
             "crates/core/src/latest.rs",
             "apps/macos/Sources/AttestationView.swift",
@@ -1800,6 +1837,11 @@ mod tests {
             review_finding("medium", 1.0, "src/duration.test.ts", "qualified"),
             review_finding("medium", 1.0, "tests/access.rs", "qualified"),
             review_finding("medium", 1.0, "pkg/store_test.go", "qualified"),
+            review_finding("medium", 1.0, "src/module/tests.rs", "qualified"),
+            review_finding("medium", 1.0, "app/tests.py", "qualified"),
+            review_finding("medium", 1.0, "app/conftest.py", "qualified"),
+            review_finding("medium", 1.0, "cypress/e2e/login.cy.ts", "qualified"),
+            review_finding("medium", 1.0, "e2e/checkout.e2e.ts", "qualified"),
             review_finding("medium", 1.0, "web/__tests__/list.tsx", "qualified"),
             review_finding("medium", 1.0, "__tests__/list.tsx", "qualified"),
             review_finding("medium", 1.0, "src/commands/semantic_tests.rs", "qualified"),
@@ -1809,10 +1851,56 @@ mod tests {
                 "apps/macos/CodeVetterUITests/CodeVetterUITests.swift",
                 "qualified",
             ),
+            review_finding("medium", 1.0, "Tests/AppTests/FlowTest.swift", "qualified"),
+            review_finding("medium", 1.0, "QA/LoginTests.swift", "qualified"),
             review_finding(
                 "medium",
                 1.0,
-                "Sources/AppTests/FlowTest.swift",
+                "packages/e2e-tests/src/checkout.ts",
+                "qualified",
+            ),
+            review_finding(
+                "medium",
+                1.0,
+                "crates/foo/integration_tests/helpers.rs",
+                "qualified",
+            ),
+            review_finding("medium", 1.0, "src/unit_tests/util.py", "qualified"),
+            review_finding(
+                "medium",
+                1.0,
+                "src/Payments.Tests/RefundService.cs",
+                "qualified",
+            ),
+            review_finding(
+                "medium",
+                1.0,
+                "src/Payments.UnitTests/RefundServiceTests.cs",
+                "qualified",
+            ),
+            review_finding(
+                "medium",
+                1.0,
+                "src/Payments.IntegrationTests/Flow.cs",
+                "qualified",
+            ),
+            review_finding(
+                "medium",
+                1.0,
+                "src/IntegrationTests/checkout.ts",
+                "qualified",
+            ),
+            review_finding("medium", 1.0, "MyAppTests/Flow.swift", "qualified"),
+            review_finding(
+                "medium",
+                1.0,
+                "apps/ios/MyAppTests/Support.swift",
+                "qualified",
+            ),
+            review_finding(
+                "medium",
+                1.0,
+                "ios/MyAppTests/LoginTests.swift",
                 "qualified",
             ),
             review_finding("medium", 1.0, "lib/parser_spec.rb", "qualified"),

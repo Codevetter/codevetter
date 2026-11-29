@@ -76,7 +76,7 @@ The raw receipts stayed in local scratch storage and are not committed.
 | Issue | Defect | Fix |
 | --- | --- | --- |
 | [#458](https://github.com/Codevetter/codevetter/issues/458) | Only critical/high findings were actionable, so 3/7 confirmed defects passed | Qualified, ≥0.8-confidence medium findings outside tests are actionable; shared with the intent diagnostic; dedup keeps the more confident duplicate |
-| [#459](https://github.com/Codevetter/codevetter/issues/459) | A copied `~/.local/bin/codevetter` silently lost correctness/performance stages | One runtime resolver; follows the canonical executable; `CODEVETTER_RUNTIME_DIR`; error lists every checked path |
+| [#459](https://github.com/Codevetter/codevetter/issues/459) | A copied `~/.local/bin/codevetter` silently lost correctness/performance stages | One runtime resolver; follows the canonical executable; `CODEVETTER_RUNTIME_DIR`; error explains how to restore the installed runtime |
 | [#460](https://github.com/Codevetter/codevetter/issues/460) | Discovery chose Vitest for `.ts` tests importing `node:test` | An explicit `node:test` import selects node-test for `.ts` (not `.tsx`) |
 | Corpus 0.3.1 | Tenant task accepted a cross-tenant administrator | Added `cross-tenant-admin-denied` and requalified |
 
