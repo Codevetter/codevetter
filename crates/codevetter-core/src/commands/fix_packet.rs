@@ -288,18 +288,17 @@ fn collect_evidence(receipt: &Value, review_evidence: &Value) -> Vec<FixPacketEv
         .map(|stage| ("independent_correctness", stage));
     for (stage, value) in stages.chain(independent) {
         let status = string(value, "status").unwrap_or("unavailable");
-        let target = value.get("target");
-        let label = if stage == "correctness" && has_independent {
-            "Primary and base-revision correctness".into()
-        } else {
-            target
-                .and_then(|target| {
-                    let adapter = string(target, "adapter")?;
-                    let path = string(target, "target")?;
-                    Some(format!("{adapter} · {path}"))
-                })
-                .unwrap_or_else(|| format!("{stage} stage"))
-        };
+        let mut label = value
+            .get("target")
+            .and_then(|target| {
+                let adapter = string(target, "adapter")?;
+                let path = string(target, "target")?;
+                Some(format!("{adapter} · {path}"))
+            })
+            .unwrap_or_else(|| format!("{stage} stage"));
+        if stage == "correctness" && has_independent {
+            label.push_str(" (with base-revision tests)");
+        }
         rows.push(FixPacketEvidence {
             kind: stage.into(),
             status: status.into(),
@@ -487,6 +486,9 @@ mod tests {
                 "correctness":{"status":"failed","target":{"adapter":"vitest","target":"src/cart.test.ts"}},
                 "performance":{"status":"no_confidence","target":null}
             },
+            "independent_correctness":[
+                {"status":"passed","target":{"adapter":"node-test","target":"test/cart.acceptance.test.mjs"}}
+            ],
             "spec_coverage":{"requirements":[{"title":"Discounted total","text":"Charge the post-discount amount.","supplied_to_review":true,"selected_for_execution":true}]},
             "limitations":["No performance workload matched."]
         });
@@ -510,6 +512,12 @@ mod tests {
             .iter()
             .any(|row| row.kind == "synthetic_qa" && row.status == "passed"));
         assert!(packet.markdown.contains("Use discounted total."));
+        assert!(packet
+            .markdown
+            .contains("vitest · src/cart.test.ts (with base-revision tests)"));
+        assert!(packet
+            .markdown
+            .contains("node-test · test/cart.acceptance.test.mjs"));
         assert!(packet
             .markdown
             .contains("not proof that a proposed fix is correct"));
