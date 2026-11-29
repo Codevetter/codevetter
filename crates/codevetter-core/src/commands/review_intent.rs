@@ -101,6 +101,7 @@ fn is_test_file_path(path: &str) -> bool {
     let stem = name
         .rsplit_once('.')
         .map_or(name.as_str(), |(stem, _)| stem);
+    let root_directory = path.trim_start_matches("./").split('/').next();
     let test_directory = segments.any(|segment| {
         let lower = segment.to_ascii_lowercase();
         matches!(
@@ -109,8 +110,12 @@ fn is_test_file_path(path: &str) -> bool {
         ) || ["_tests", "-tests", ".tests"]
             .into_iter()
             .any(|suffix| lower.ends_with(suffix))
+            || matches!(
+                lower.rsplit(['.', '-', '_']).next(),
+                Some("unittests" | "integrationtests" | "e2etests" | "functionaltests" | "uitests")
+            )
             || (swift_test_target
-                && (segment.ends_with("Tests")
+                && ((Some(segment) == root_directory && segment.ends_with("Tests"))
                     || (lower == "qa" && (stem.ends_with("test") || stem.ends_with("tests")))))
     });
     test_directory

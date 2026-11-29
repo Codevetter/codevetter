@@ -1372,8 +1372,15 @@ async fn run_runtime(
         return Err("Local runtime output exceeded the evidence bound".into());
     }
     // Child stderr can contain checkout paths and arbitrary runner output.
-    serde_json::from_slice(&output.stdout)
-        .map_err(|_| "Local runtime output was not a valid JSON receipt.".into())
+    serde_json::from_slice(&output.stdout).map_err(|_| {
+        let exit = output
+            .status
+            .code()
+            .map_or_else(String::new, |code| format!(" (exit code {code})"));
+        format!(
+            "Local runtime output was not a valid JSON receipt{exit}. Verify the supported Node.js version and reinstall CodeVetter if the problem persists."
+        )
+    })
 }
 
 fn runtime_start_error(kind: std::io::ErrorKind) -> String {
@@ -1804,6 +1811,7 @@ mod tests {
             "apps/macos/Sources/Contest.swift",
             "apps/macos/Sources/Network/SpeedTest.swift",
             "apps/macos/Sources/Features/ABTests/Probe.swift",
+            "MyApp/Features/ABTests/Probe.swift",
             "src/testing/harness.ts",
             "crates/core/src/latest.rs",
             "apps/macos/Sources/AttestationView.swift",
@@ -1861,6 +1869,25 @@ mod tests {
                 "src/Payments.Tests/RefundService.cs",
                 "qualified",
             ),
+            review_finding(
+                "medium",
+                1.0,
+                "src/Payments.UnitTests/RefundServiceTests.cs",
+                "qualified",
+            ),
+            review_finding(
+                "medium",
+                1.0,
+                "src/Payments.IntegrationTests/Flow.cs",
+                "qualified",
+            ),
+            review_finding(
+                "medium",
+                1.0,
+                "src/IntegrationTests/checkout.ts",
+                "qualified",
+            ),
+            review_finding("medium", 1.0, "MyAppTests/Flow.swift", "qualified"),
             review_finding("medium", 1.0, "lib/parser_spec.rb", "qualified"),
             review_finding("medium", 1.0, "   ", "qualified"),
             review_finding("medium", 0.5, "src/duration.ts", "qualified"),
