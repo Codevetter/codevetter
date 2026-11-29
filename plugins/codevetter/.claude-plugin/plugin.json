@@ -1,7 +1,7 @@
 {
   "name": "codevetter",
   "displayName": "CodeVetter",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "description": "Verify coding-agent changes with review, testing, and performance evidence.",
   "author": { "name": "Sarthak Agrawal" },
   "homepage": "https://codevetter.com",
