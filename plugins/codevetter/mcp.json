@@ -4,7 +4,10 @@
     "codevetter": {
       "type": "stdio",
       "command": "python3",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/agent-plugin/mcp.py"]
+      "args": [
+        "-c",
+        "import os, runpy; from pathlib import Path; root = os.environ.get('PLUGIN_ROOT') or os.environ.get('CLAUDE_PLUGIN_ROOT') or '.'; runpy.run_path(str(Path(root) / 'scripts/agent-plugin/mcp.py'), run_name='__main__')"
+      ]
     }
   }
 }
