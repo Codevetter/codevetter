@@ -94,15 +94,16 @@ pub fn is_actionable_review_finding(finding: &Value) -> bool {
 fn is_test_file_path(path: &str) -> bool {
     let mut segments = path.trim_start_matches("./").rsplit('/');
     let file_name = segments.next().unwrap_or_default();
+    let name = file_name.to_ascii_lowercase();
     // Swift target names may end in Tests, but a feature under Sources can too.
-    let inside_swift_sources = path.split('/').any(|part| part == "Sources");
+    let swift_test_target =
+        name.ends_with(".swift") && !path.split('/').any(|part| part == "Sources");
     let test_directory = segments.any(|segment| {
         matches!(
             segment.to_ascii_lowercase().as_str(),
             "test" | "tests" | "spec" | "__tests__" | "__mocks__" | "fixtures"
-        ) || (segment.ends_with("Tests") && !inside_swift_sources)
+        ) || (segment.ends_with("Tests") && swift_test_target)
     });
-    let name = file_name.to_ascii_lowercase();
     let stem = name
         .rsplit_once('.')
         .map_or(name.as_str(), |(stem, _)| stem);
@@ -110,6 +111,8 @@ fn is_test_file_path(path: &str) -> bool {
         || matches!(name.as_str(), "tests.rs" | "tests.py" | "conftest.py")
         || name.contains(".test.")
         || name.contains(".spec.")
+        || name.contains(".cy.")
+        || name.contains(".e2e.")
         || name.starts_with("test_")
         || stem.ends_with("_test")
         || stem.ends_with("_tests")

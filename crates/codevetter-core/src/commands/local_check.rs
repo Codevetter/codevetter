@@ -1663,6 +1663,7 @@ mod tests {
         for path in [
             "src/contest.ts",
             "src/contests/score.ts",
+            "src/features/ABTests/index.ts",
             "apps/macos/Sources/Latest.swift",
             "apps/macos/Sources/Contest.swift",
             "apps/macos/Sources/Network/SpeedTest.swift",
@@ -1692,6 +1693,8 @@ mod tests {
             review_finding("medium", 1.0, "src/module/tests.rs", "qualified"),
             review_finding("medium", 1.0, "app/tests.py", "qualified"),
             review_finding("medium", 1.0, "app/conftest.py", "qualified"),
+            review_finding("medium", 1.0, "cypress/e2e/login.cy.ts", "qualified"),
+            review_finding("medium", 1.0, "e2e/checkout.e2e.ts", "qualified"),
             review_finding("medium", 1.0, "web/__tests__/list.tsx", "qualified"),
             review_finding("medium", 1.0, "__tests__/list.tsx", "qualified"),
             review_finding("medium", 1.0, "src/commands/semantic_tests.rs", "qualified"),
