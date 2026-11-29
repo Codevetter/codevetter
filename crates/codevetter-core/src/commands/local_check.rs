@@ -228,7 +228,8 @@ where
     let correctness_started = Instant::now();
     let mut independent_correctness = Vec::new();
     for test in independent_correctness_targets {
-        independent_correctness.push(run_independent_correctness(&repo_path, test, &input).await);
+        independent_correctness
+            .push(run_independent_correctness(&repo_path, test, input.timeout_ms).await);
     }
     let primary_correctness = run_runtime_stage(
         &repo_path,
@@ -1199,7 +1200,9 @@ fn select_independent_correctness(
 }
 
 fn matches_base_test(repo: &Path, target: &LocalCheckTarget, base_blob: &str) -> bool {
-    validate_target(target, false).is_ok()
+    target.adapter == "node-test"
+        && target.name.is_none()
+        && validate_target(target, false).is_ok()
         && validate_target_file(repo, target).is_ok()
         && std::fs::symlink_metadata(repo.join(&target.target))
             .is_ok_and(|metadata| metadata.is_file())
@@ -1210,16 +1213,16 @@ fn matches_base_test(repo: &Path, target: &LocalCheckTarget, base_blob: &str) ->
 async fn run_independent_correctness(
     repo: &Path,
     test: IndependentCorrectnessTarget,
-    input: &LocalCheckInput,
+    timeout_ms: u64,
 ) -> IndependentCorrectnessRun {
     let mut stage = if matches_base_test(repo, &test.target, &test.base_blob) {
         run_runtime_stage(
             repo,
             "run",
             Some(test.target),
-            input.samples,
-            input.warmups,
-            input.timeout_ms.min(INDEPENDENT_TEST_TIMEOUT_MS),
+            2,
+            0,
+            timeout_ms.min(INDEPENDENT_TEST_TIMEOUT_MS),
             None,
             None,
         )
@@ -1386,22 +1389,62 @@ async fn run_runtime_stage(
     }
 }
 
-pub async fn rerun_fix_correctness_target(
+pub async fn rerun_fix_correctness(
     repo_path: &Path,
-    target: Option<LocalCheckTarget>,
+    source: &LocalCheckReceipt,
     timeout_ms: u64,
 ) -> LocalCheckStage {
-    run_runtime_stage(
+    let started = Instant::now();
+    let mut independent = Vec::new();
+    for original in source
+        .independent_correctness
+        .iter()
+        .take(MAX_INDEPENDENT_TESTS)
+    {
+        if !matches!(
+            original.stage.status,
+            LocalCheckStatus::Passed | LocalCheckStatus::Failed
+        ) {
+            continue;
+        }
+        let Some(target) = &original.stage.target else {
+            return no_confidence_stage(
+                started,
+                None,
+                "The recorded base-revision test has no target to recheck".into(),
+            );
+        };
+        let test = IndependentCorrectnessTarget {
+            target: target.clone(),
+            base_blob: original.base_blob.clone(),
+        };
+        independent.push(run_independent_correctness(repo_path, test, timeout_ms).await);
+    }
+    let mut primary = run_runtime_stage(
         repo_path,
         "run",
-        target,
+        source.stages.correctness.target.clone(),
         2,
         0,
         timeout_ms,
         None,
         Some("The source verification receipt has no correctness target to recheck".into()),
     )
-    .await
+    .await;
+    if independent.is_empty() {
+        return primary;
+    }
+    // A fix may only claim success when the original executed tests still have evidence.
+    if primary.status == LocalCheckStatus::Passed
+        && independent
+            .iter()
+            .any(|run| run.stage.status == LocalCheckStatus::NoConfidence)
+    {
+        primary.status = LocalCheckStatus::NoConfidence;
+    }
+    let mut combined = combine_correctness(&primary, &independent, elapsed_ms(started));
+    combined.evidence["independent_correctness"] = json!(independent);
+    combined
 }
 
 fn runtime_stage_status(operation: &str, evidence: &Value) -> LocalCheckStatus {

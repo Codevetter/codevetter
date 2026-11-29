@@ -1,5 +1,8 @@
 #![cfg(all(unix, feature = "browser-agent"))]
 
+use codevetter_core::commands::local_check::{
+    rerun_fix_correctness, LocalCheckReceipt, LocalCheckStatus,
+};
 use serde_json::Value;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -170,6 +173,31 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
     assert_eq!(
         receipt["independent_correctness"][0]["evidence"]["capture"]["selection"]["failed_tests"],
         1
+    );
+
+    let failed_run: LocalCheckReceipt = serde_json::from_value(receipt).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let recheck = || runtime.block_on(rerun_fix_correctness(&repo, &failed_run, 5_000));
+    assert_eq!(recheck().status, LocalCheckStatus::Failed);
+    std::fs::write(
+        repo.join("visibility.mjs"),
+        "export const visibility = 'visible';\n",
+    )
+    .unwrap();
+    assert_eq!(recheck().status, LocalCheckStatus::Passed);
+    std::fs::write(repo.join("test/source.acceptance.test.mjs"), happy_path).unwrap();
+    assert_eq!(recheck().status, LocalCheckStatus::NoConfidence);
+    git(
+        &repo,
+        &[
+            "restore",
+            "--",
+            "visibility.mjs",
+            "test/source.acceptance.test.mjs",
+        ],
     );
 
     let prior_calls = std::fs::read(&calls).expect("fixture review executed");

@@ -274,10 +274,17 @@ pub fn load_local_check_receipt(
 
 fn collect_evidence(receipt: &Value, review_evidence: &Value) -> Vec<FixPacketEvidence> {
     let mut rows = Vec::new();
-    for stage in ["correctness", "performance"] {
-        let Some(value) = receipt.pointer(&format!("/stages/{stage}")) else {
-            continue;
-        };
+    let stages = ["correctness", "performance"]
+        .into_iter()
+        .filter_map(|stage| Some((stage, receipt.get("stages")?.get(stage)?)));
+    let independent = receipt
+        .get("independent_correctness")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .take(2)
+        .map(|stage| ("independent_correctness", stage));
+    for (stage, value) in stages.chain(independent) {
         let status = string(value, "status").unwrap_or("unavailable");
         let target = value.get("target");
         let label = target
@@ -292,7 +299,11 @@ fn collect_evidence(receipt: &Value, review_evidence: &Value) -> Vec<FixPacketEv
             status: status.into(),
             label,
             artifact: None,
-            qualification: "versioned local-check stage".into(),
+            qualification: if stage == "independent_correctness" {
+                "base-revision test".into()
+            } else {
+                "versioned local-check stage".into()
+            },
         });
     }
     for qa in review_evidence

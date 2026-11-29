@@ -67,6 +67,8 @@ Preflight lists the additional targets, and the saved receipt retains each
 base blob, runtime result, and duration in `independent_correctness`. Tests
 that do not produce a completed test result are reported as unverified.
 Requirement coverage still uses the primary test selected for the spec.
+Isolated fix attempts rerun the recorded primary and completed base-revision
+tests before reporting a fix.
 
 Attach caller-reported outcomes to an existing persisted local-check run:
 
