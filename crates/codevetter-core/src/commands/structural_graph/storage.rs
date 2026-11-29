@@ -1653,12 +1653,22 @@ mod tests {
             .execute_batch("DROP TRIGGER reject_archive_delete")
             .unwrap();
         let writer = Connection::open(&database).expect("separate archive writer");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
         {
             let _read = start_snapshot_read(&connection).unwrap();
             assert!(load_if_archived(&connection, &snapshot.id, None)
                 .unwrap()
                 .is_none());
-            archive_superseded_snapshot(&writer, "/repo").unwrap();
+            runtime.block_on(async {
+                persist_snapshot_with_maintenance(&writer, &latest).unwrap();
+            });
+            drop(runtime);
+            assert_eq!(
+                load_if_archived(&writer, &snapshot.id, None).unwrap(),
+                Some(snapshot.clone())
+            );
             assert!(load_if_archived(&connection, &snapshot.id, None)
                 .unwrap()
                 .is_none());
