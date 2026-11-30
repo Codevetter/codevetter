@@ -154,7 +154,7 @@ Options:
   --expect-source <base-sha>..<head-sha>  Require the source resolved by an earlier plan
   --spec <path>    Repo-relative Markdown spec (repeatable)
   --requirement <id>  Requirement id explicitly bound to correctness (repeatable)
-  --agent <name>   Review executor: codex (default), claude, gemini, or cross (Claude + Codex); fix executor: codex, claude, or gemini
+  --agent <name>   Review executor: codex (default), claude, gemini, antigravity, or cross (Claude + Codex); fix executor: codex, claude, or gemini
   --test-adapter <adapter>  Explicit correctness adapter
   --test-target <path>      Explicit correctness target
   --base-test-target <path>  Unchanged Node test from the base revision (repeatable, max 2)

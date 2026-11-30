@@ -176,10 +176,21 @@ test('current consumer report retains executed selections and repairs every dirt
     ),
     'f0f1075264ccb94a3ec43bf231f67e154c088c46f273ef66e9fed1ed774ef0d8'
   );
+  assert.equal(
+    sourceDigest(
+      await readFile(
+        new URL(
+          '../../evidence/performance/vitest-consumer-source-snapshot-2026-10-23.json',
+          import.meta.url
+        )
+      )
+    ),
+    '488fdc7e5f6e9af1de2fc34bb4f3b0b80f534cf4d240097d3cba589063c44770'
+  );
   const current = JSON.parse(
     await readFile(
       new URL(
-        '../../evidence/performance/vitest-consumer-source-snapshot-2026-10-23.json',
+        '../../evidence/performance/vitest-consumer-source-snapshot-2026-11-30.json',
         import.meta.url
       )
     )

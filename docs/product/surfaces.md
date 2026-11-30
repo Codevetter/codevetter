@@ -45,6 +45,13 @@ differential verification, scenario compilation, Repo Unpack,
 settings, rubrics, memories, MCP readiness, X-Ray export, and isolated fix
 attempts. Run `codevetter --help` for the exact current contract.
 
+Use `codevetter check --agent antigravity` with an authenticated `agy` to run
+an independent Gemini review of a committed change. The executor selects
+`gemini-4-hydrogen-high` and uses a temporary workspace containing the exact
+diff. The review can read that diff and the context supplied by CodeVetter.
+File writes, shell commands, web access and MCP calls are denied for the run.
+Executable tests still run through CodeVetter's existing adapters.
+
 MCP remains read-only: it can inspect evidence and prepare bounded review
 context, but it cannot start a review, execute tests, approve a fix, alter
 settings, or publish anything.

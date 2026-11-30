@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { access, lstat, readdir, realpath, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, lstat, mkdtemp, open, readdir, realpath, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -134,14 +136,7 @@ export async function runClosedAdapter({
     zeroEgress:
       zeroEgress && ['node-test', 'node-script', 'vitest', 'playwright'].includes(adapter),
   });
-  const ownedCommand = governedCommand(command, executionPlan);
-  const execution = await runOwnedProcess({
-    program: ownedCommand.program,
-    args: ownedCommand.args,
-    cwd: command.cwd,
-    environment,
-    timeoutMs: timeout,
-  });
+  const execution = await executeAdapterCommand(command, executionPlan, environment, timeout);
   return {
     ...execution,
     coverageContext,
@@ -157,6 +152,57 @@ export async function runClosedAdapter({
     },
     environmentValues: Object.values(environment),
   };
+}
+
+function executeAdapterCommand(command, executionPlan, environment, timeoutMs) {
+  const ownedCommand = governedCommand(command, executionPlan);
+  const launch = (args) =>
+    runOwnedProcess({
+      program: ownedCommand.program,
+      args,
+      cwd: command.cwd,
+      environment,
+      timeoutMs,
+    });
+  return command.captureVitestJson
+    ? runVitestJson(launch, ownedCommand.args)
+    : launch(ownedCommand.args);
+}
+
+async function runVitestJson(launch, args) {
+  // Newer Vitest versions default to a report inside the repository.
+  const temporaryDirectory = await mkdtemp(join(tmpdir(), 'codevetter-vitest-'));
+  const reportPath = join(temporaryDirectory, 'output.json');
+  try {
+    const execution = await launch([...args, `--outputFile=${reportPath}`]);
+    if (execution.status !== 'exited') return execution;
+
+    const report = await open(
+      reportPath,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+    ).catch((error) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (!report) return execution;
+    try {
+      const metadata = await report.stat();
+      if (!metadata.isFile()) throw new Error('Vitest report is not a regular file');
+      const buffer = Buffer.alloc(LIMITS.outputBytes + 1);
+      const { bytesRead } = await report.read(buffer, 0, buffer.length, 0);
+      if (bytesRead === 0) return execution;
+      return {
+        ...execution,
+        stdout: buffer.subarray(0, Math.min(bytesRead, LIMITS.outputBytes)).toString('utf8'),
+        stdoutBytes: execution.stdoutBytes + metadata.size,
+        truncated: execution.truncated || bytesRead > LIMITS.outputBytes,
+      };
+    } finally {
+      await report.close();
+    }
+  } finally {
+    await rm(temporaryDirectory, { recursive: true, force: true });
+  }
 }
 
 export async function inspectGoProfile({ profileDirectory, profileName, kind }) {
@@ -235,51 +281,14 @@ async function buildCommand({
     return command(root, process.execPath, args, `node:${process.version}`, args);
   }
   if (adapter === 'vitest') {
-    const executable = await localExecutable(
+    return vitestCommand({
       root,
-      dirname(scope.absolute),
-      'node_modules/vitest/vitest.mjs'
-    );
-    const runnerArguments = [
-      'run',
-      scope.relative,
-      `--reporter=${vitestReporter ?? (profileDirectory ? 'verbose' : 'json')}`,
-    ];
-    if (exactPattern) {
-      runnerArguments.push('--testNamePattern', `(?:^| )${escapeRegExp(name)}$`);
-    }
-    const publicArguments = [...runnerArguments];
-    if (profileDirectory) {
-      runnerArguments.push('--pool=forks', '--maxWorkers=1', '--no-file-parallelism');
-      publicArguments.push('--pool=forks', '--maxWorkers=1', '--no-file-parallelism');
-    }
-    if (coverageDirectory) {
-      runnerArguments.push(
-        '--coverage.enabled=true',
-        '--coverage.provider=v8',
-        '--coverage.reporter=json',
-        `--coverage.reportsDirectory=${coverageDirectory}`,
-        '--coverage.thresholds.lines=0',
-        '--coverage.thresholds.functions=0',
-        '--coverage.thresholds.statements=0',
-        '--coverage.thresholds.branches=0'
-      );
-      publicArguments.push(
-        '--coverage.enabled=true',
-        '--coverage.provider=v8',
-        '--coverage.reporter=json',
-        '--coverage.reportsDirectory=<owned-temp>',
-        '--coverage.thresholds.lines=0',
-        '--coverage.thresholds.functions=0',
-        '--coverage.thresholds.statements=0',
-        '--coverage.thresholds.branches=0'
-      );
-    }
-    const nodeArguments = profileDirectory
-      ? ['--cpu-prof', `--cpu-prof-dir=${profileDirectory}`]
-      : [];
-    const args = [...nodeArguments, executable, ...runnerArguments];
-    return command(root, process.execPath, args, 'local:vitest', publicArguments);
+      scope,
+      name,
+      profileDirectory,
+      coverageDirectory,
+      vitestReporter,
+    });
   }
   if (adapter === 'playwright') {
     const executable = await localExecutable(
@@ -344,6 +353,65 @@ async function buildCommand({
   throw new Error(`unsupported adapter: ${adapter}`);
 }
 
+async function vitestCommand({
+  root,
+  scope,
+  name,
+  profileDirectory,
+  coverageDirectory,
+  vitestReporter,
+}) {
+  const executable = await localExecutable(
+    root,
+    dirname(scope.absolute),
+    'node_modules/vitest/vitest.mjs'
+  );
+  const reporter = vitestReporter ?? (profileDirectory ? 'verbose' : 'json');
+  const runnerArguments = ['run', scope.relative, `--reporter=${reporter}`];
+  const projectRoot = await nestedVitestRoot(root, dirname(scope.absolute));
+  if (projectRoot) runnerArguments.push(`--root=${projectRoot}`);
+  if (name) {
+    runnerArguments.push('--testNamePattern', `(?:^| )${escapeRegExp(name)}$`);
+  }
+  const publicArguments = [...runnerArguments];
+  if (profileDirectory) {
+    runnerArguments.push('--pool=forks', '--maxWorkers=1', '--no-file-parallelism');
+    publicArguments.push('--pool=forks', '--maxWorkers=1', '--no-file-parallelism');
+  }
+  if (coverageDirectory) {
+    runnerArguments.push(
+      '--coverage.enabled=true',
+      '--coverage.provider=v8',
+      '--coverage.reporter=json',
+      `--coverage.reportsDirectory=${coverageDirectory}`,
+      '--coverage.thresholds.lines=0',
+      '--coverage.thresholds.functions=0',
+      '--coverage.thresholds.statements=0',
+      '--coverage.thresholds.branches=0'
+    );
+    publicArguments.push(
+      '--coverage.enabled=true',
+      '--coverage.provider=v8',
+      '--coverage.reporter=json',
+      '--coverage.reportsDirectory=<owned-temp>',
+      '--coverage.thresholds.lines=0',
+      '--coverage.thresholds.functions=0',
+      '--coverage.thresholds.statements=0',
+      '--coverage.thresholds.branches=0'
+    );
+  }
+  const nodeArguments = profileDirectory
+    ? ['--cpu-prof', `--cpu-prof-dir=${profileDirectory}`]
+    : [];
+  const args = [...nodeArguments, executable, ...runnerArguments];
+  const captureVitestJson = reporter === 'json';
+  if (captureVitestJson) publicArguments.push('--outputFile=<owned-temp>');
+  return {
+    ...command(root, process.execPath, args, 'local:vitest', publicArguments),
+    captureVitestJson,
+  };
+}
+
 function nodeTestCommand(root, scope, exactPattern) {
   const reporter = fileURLToPath(new URL('./node-test-reporter.mjs', import.meta.url));
   const args = ['--test', `--test-reporter=${reporter}`];
@@ -357,6 +425,21 @@ function nodeTestCommand(root, scope, exactPattern) {
 
 function command(cwd, program, args, executableIdentity, publicArguments, workingDirectory = '.') {
   return { program, args, cwd, executableIdentity, publicArguments, workingDirectory };
+}
+
+async function nestedVitestRoot(root, directory) {
+  const config = /^(?:vite|vitest)\.config\.(?:[cm]?[jt]s)$/;
+  const hasConfig = async (candidate) =>
+    (await readdir(candidate)).some((file) => config.test(file));
+  if (await hasConfig(root)) return null;
+  let candidate = directory;
+  let projectRoot = repositoryRelative(root, candidate);
+  while (projectRoot) {
+    if (await hasConfig(candidate)) return projectRoot;
+    candidate = dirname(candidate);
+    projectRoot = repositoryRelative(root, candidate);
+  }
+  return null;
 }
 
 async function localExecutable(root, startDirectory, relativePath) {
