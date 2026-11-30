@@ -16,7 +16,7 @@ use crate::{db, DbState};
 
 use super::cross_review;
 use super::evidence_scope::{
-    resolve_evidence_scope, EvidenceScopeCandidate, EvidenceScopeConsumer, EvidenceScopeInput,
+    resolve_with_source, EvidenceScopeCandidate, EvidenceScopeConsumer, EvidenceScopeInput,
     EvidenceScopeKind, EvidenceScopePlan,
 };
 use super::review::run_cli_review_core;
@@ -262,25 +262,28 @@ where
         stage: "review",
         state: "running",
     });
-    let review = run_review_stage(
-        db,
-        &repo_text,
-        &diff_range,
-        &review_task,
-        &input.review_agent,
-        review_runtime_context,
-        |stage, state| on_progress(LocalCheckProgress { stage, state }),
-    )
-    .await;
+    let review = if let Err(error) = require_checked_out_head(&repo_path, &source.head_sha) {
+        no_confidence_stage(Instant::now(), None, error)
+    } else {
+        run_review_stage(
+            db,
+            &repo_text,
+            &diff_range,
+            &review_task,
+            &input.review_agent,
+            review_runtime_context,
+            |stage, state| on_progress(LocalCheckProgress { stage, state }),
+        )
+        .await
+    };
     on_progress(progress_for_stage("review", &review));
     let optimization = if input.skip_performance {
         skipped_performance_stage()
     } else {
         optimization_stage(
             &repo_path,
-            &source.base_sha,
+            &diff_range,
             &input.task,
-            &input.review_agent,
             correctness_target.as_ref(),
             performance_target,
             baseline.as_deref(),
@@ -652,11 +655,11 @@ async fn prepare_local_check(input: &LocalCheckInput) -> Result<PreparedLocalChe
     let diff_range = format!("{}{separator}{}", source.base_sha, source.head_sha);
     let spec_packet = load_spec_packet(&repo_path, &input.spec_paths)?;
     validate_selected_requirements(spec_packet.as_ref(), &input.selected_requirement_ids)?;
-    let test_plan = discover_plan(&repo_text, &diff_range, EvidenceScopeConsumer::Testing).await;
+    let test_plan = discover_plan(&repo_text, &source, EvidenceScopeConsumer::Testing).await;
     let performance_plan = if input.skip_performance {
         Err("Performance deliberately skipped; no performance result is claimed".into())
     } else {
-        discover_plan(&repo_text, &diff_range, EvidenceScopeConsumer::Performance).await
+        discover_plan(&repo_text, &source, EvidenceScopeConsumer::Performance).await
     };
     let correctness_target = select_target(input.test_target.clone(), test_plan.as_ref().ok());
     let correctness_selection = correctness_selection(
@@ -1143,15 +1146,18 @@ fn runtime_stage_review_context(kind: &str, stage: &LocalCheckStage) -> Value {
 
 async fn discover_plan(
     repo_path: &str,
-    change: &str,
+    source: &TrexSourceReceipt,
     consumer: EvidenceScopeConsumer,
 ) -> Result<EvidenceScopePlan, String> {
-    resolve_evidence_scope(EvidenceScopeInput {
-        repo_path: repo_path.to_string(),
-        kind: EvidenceScopeKind::Change,
-        value: Some(change.to_string()),
-        consumer,
-    })
+    resolve_with_source(
+        EvidenceScopeInput {
+            repo_path: repo_path.to_string(),
+            kind: EvidenceScopeKind::Change,
+            value: Some(source.input.clone()),
+            consumer,
+        },
+        Some(source),
+    )
     .await
 }
 
@@ -1421,9 +1427,8 @@ fn resolve_runtime_cli() -> Result<PathBuf, String> {
 #[allow(clippy::too_many_arguments)]
 fn optimization_stage(
     repo_path: &Path,
-    base_sha: &str,
+    diff_range: &str,
     task: &str,
-    review_agent: &str,
     correctness_target: Option<&LocalCheckTarget>,
     target: Option<LocalCheckTarget>,
     baseline_repo: Option<&Path>,
@@ -1475,9 +1480,8 @@ fn optimization_stage(
     }
     let command = render_candidate_command(
         repo_path,
-        base_sha,
+        diff_range,
         task,
-        review_agent,
         correctness_target,
         &target,
         samples,
@@ -1508,9 +1512,8 @@ fn optimization_stage(
 
 fn render_candidate_command(
     repo_path: &Path,
-    base_sha: &str,
+    diff_range: &str,
     task: &str,
-    review_agent: &str,
     correctness_target: Option<&LocalCheckTarget>,
     target: &LocalCheckTarget,
     samples: u8,
@@ -1547,11 +1550,16 @@ fn render_candidate_command(
         .iter()
         .map(|id| format!(" --requirement {}", shell_token(id)))
         .collect::<String>();
+    let (base, separator) = diff_range
+        .split_once("...")
+        .map(|(base, _)| (base, "..."))
+        .or_else(|| diff_range.split_once("..").map(|(base, _)| (base, "..")))
+        .expect("resolved review comparison");
     format!(
         "codevetter check --repo <candidate-worktree> --range {} --task {} --agent {}{}{}{} --perf-adapter {} --perf-target {}{} --baseline-repo {} --samples {} --warmups {} --timeout-ms {}",
-        shell_token(&format!("{base_sha}...HEAD")),
+        shell_token(&format!("{base}{separator}HEAD")),
         shell_token(task),
-        shell_token(review_agent),
+        crate::agent::DEFAULT_AGENT_EXECUTOR,
         correctness,
         specs,
         requirements,
@@ -2237,9 +2245,8 @@ mod tests {
         };
         let command = render_candidate_command(
             Path::new("/tmp/baseline"),
-            &"a".repeat(40),
+            &format!("{}..{}", "a".repeat(40), "b".repeat(40)),
             "Preserve parser output",
-            "codex",
             Some(&correctness),
             &performance,
             3,
@@ -2250,6 +2257,7 @@ mod tests {
         );
         assert!(command.contains("--task 'Preserve parser output'"));
         assert!(command.contains("--agent codex"));
+        assert!(command.contains(&format!("--range {}..HEAD", "a".repeat(40))));
         assert!(command.contains("--test-target test/parser.test.mjs"));
         assert!(command.contains("--perf-target test/parser.performance.test.mjs"));
         assert!(command.contains("--spec docs/parser.md"));

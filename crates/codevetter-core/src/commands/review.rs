@@ -166,7 +166,7 @@ pub(crate) fn is_executable_file(path: &std::path::Path) -> bool {
     metadata.is_file()
 }
 
-fn read_repo_conventions(repo_path: &str) -> String {
+fn read_repo_conventions(repo_path: &str, head: &str) -> String {
     const BUDGET: usize = 16 * 1024;
     let candidates = ["CLAUDE.md", "agents.md", "AGENTS.md"];
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -174,15 +174,21 @@ fn read_repo_conventions(repo_path: &str) -> String {
     let mut budget = BUDGET;
 
     for name in candidates {
-        let path = std::path::Path::new(repo_path).join(name);
-        if !path.is_file() {
+        let Ok(output) = StdCommand::new("git")
+            .args(["--no-pager", "show", &format!("{head}:{name}")])
+            .current_dir(repo_path)
+            .output()
+        else {
+            continue;
+        };
+        if !output.status.success() {
             continue;
         }
         let key = name.to_lowercase();
         if !seen.insert(key) {
             continue;
         }
-        let Ok(content) = std::fs::read_to_string(&path) else {
+        let Ok(content) = String::from_utf8(output.stdout) else {
             continue;
         };
         let trimmed = content.trim();
@@ -2030,7 +2036,7 @@ pub async fn run_cli_review_core(
         format!("\n{blast_summary}\n")
     };
 
-    let conventions_section = read_repo_conventions(&repo_path);
+    let conventions_section = read_repo_conventions(&repo_path, &review_manifest.target.head_sha);
 
     // History context (first signals): recent commits on touched files + prior agent summaries + recurring failures.
     // Computed here so the *reviewer agent* sees intent ("why touched files changed before") before judging the new diff.

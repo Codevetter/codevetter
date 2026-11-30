@@ -819,6 +819,7 @@ private struct PremiumReviewView: View {
               Text("Claude + Codex").tag("cross")
             }
             .pickerStyle(.segmented)
+            .disabled(model.isBusy)
             .tint(.secondary)
             .accessibilityIdentifier("review-strategy")
             Text(

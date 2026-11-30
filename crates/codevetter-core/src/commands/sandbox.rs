@@ -205,8 +205,21 @@ async fn run_branch_sandbox_with_emitter(
         ));
     }
     // Inference uses supplied evidence and must not load configuration from the candidate checkout.
-    let inference_dir =
-        tempfile::tempdir().map_err(|error| format!("Inference directory: {error}"))?;
+    let inference_dir = match inference_working_directory(Path::new(&input.repo_path)) {
+        Ok(directory) => directory,
+        Err(error) => {
+            return Ok(failed_result(
+                run_id,
+                &input,
+                started.elapsed(),
+                None,
+                None,
+                vec![],
+                None,
+                &error,
+            ))
+        }
+    };
 
     emit(SandboxStep::Phase {
         phase: "setup".into(),
@@ -755,6 +768,28 @@ fn default_browser_goal() -> String {
      exercised at least 3 distinct routes or hit a hard failure. Be quick — \
      this is verification, not exploration."
         .to_string()
+}
+
+fn inference_working_directory(repository: &Path) -> Result<tempfile::TempDir, String> {
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|error| format!("Inference directory: {error}"))?;
+    let repository = repository
+        .canonicalize()
+        .map_err(|error| format!("Sandbox repository: {error}"))?;
+    if root.starts_with(repository) || root.ancestors().any(|path| path.join(".git").exists()) {
+        return Err("The inference temporary root is inside a Git checkout.".into());
+    }
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder
+        .prefix("codevetter-inference-")
+        .tempdir_in(root)
+        .map_err(|error| format!("Inference directory: {error}"))
 }
 
 fn sandbox_synthesis_args(provider: &str) -> Result<&'static [&'static str], String> {

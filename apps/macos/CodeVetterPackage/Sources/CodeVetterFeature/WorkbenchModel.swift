@@ -64,7 +64,9 @@ public final class WorkbenchModel {
   public var reviewAgent = "codex" {
     didSet {
       guard reviewAgent != oldValue else { return }
-      reviewOptInSource = reviewAgent == "codex" ? nil : preflightReceipt?.source.resolvedRange
+      reviewOptInSource =
+        reviewAgent != "codex" && reviewPlanFingerprint == reviewInputFingerprint(executor: oldValue)
+        ? preflightReceipt?.source.resolvedRange : nil
     }
   }
   public var choosingRepository = false
@@ -357,7 +359,11 @@ public final class WorkbenchModel {
   }
 
   public var reviewInputFingerprint: String {
-    ([repositoryPath, change, task, reviewAgent] + specPaths.sorted()
+    reviewInputFingerprint(executor: reviewAgent)
+  }
+
+  private func reviewInputFingerprint(executor: String) -> String {
+    ([repositoryPath, change, task, executor] + specPaths.sorted()
       + selectedRequirementIDs.sorted())
       .joined(separator: "\u{0}")
   }
