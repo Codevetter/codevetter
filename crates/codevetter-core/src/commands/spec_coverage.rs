@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
+use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -98,7 +99,84 @@ pub struct SpecCoverageReceipt {
     pub limitations: Vec<String>,
 }
 
+#[cfg(test)]
 pub fn load_spec_packet(repo_path: &Path, paths: &[PathBuf]) -> Result<Option<SpecPacket>, String> {
+    let repo = repo_path
+        .canonicalize()
+        .map_err(|error| format!("Could not resolve repository for spec input: {error}"))?;
+    read_spec_packet(paths, |path| {
+        let canonical = repo
+            .join(path)
+            .canonicalize()
+            .map_err(|error| format!("Spec `{path}` is unavailable: {error}"))?;
+        if !canonical.starts_with(&repo) || !canonical.is_file() {
+            return Err(format!("Spec `{path}` must be a contained repository file"));
+        }
+        let bytes = canonical
+            .metadata()
+            .map_err(|error| format!("Could not inspect spec `{path}`: {error}"))?
+            .len();
+        validate_spec_size(path, bytes)?;
+        std::fs::read(&canonical).map_err(|error| format!("Could not read spec `{path}`: {error}"))
+    })
+}
+
+pub(super) fn load_committed_spec_packet(
+    repo: &Path,
+    head: &str,
+    paths: &[PathBuf],
+) -> Result<Option<SpecPacket>, String> {
+    read_spec_packet(paths, |path| {
+        let git = |args: &[&str]| {
+            let output = Command::new("git")
+                .env("GIT_NO_REPLACE_OBJECTS", "1")
+                .arg("--literal-pathspecs")
+                .args(args)
+                .current_dir(repo)
+                .output()
+                .map_err(|error| format!("Could not inspect committed spec `{path}`: {error}"))?;
+            output
+                .status
+                .success()
+                .then_some(output.stdout)
+                .ok_or_else(|| format!("Could not read committed spec `{path}`"))
+        };
+        let entry = git(&[
+            "ls-tree",
+            "--full-tree",
+            "--format=%(objectmode) %(objectname)",
+            head,
+            "--",
+            path,
+        ])?;
+        let entry = std::str::from_utf8(&entry).unwrap_or_default().trim();
+        let (_, blob) = entry
+            .split_once(' ')
+            .filter(|(mode, _)| matches!(*mode, "100644" | "100755"))
+            .ok_or_else(|| {
+                format!("Spec `{path}` must be a regular file in the approved commit")
+            })?;
+        let size = git(&["cat-file", "-s", blob])?;
+        let size = std::str::from_utf8(&size)
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+            .ok_or_else(|| format!("Could not inspect committed spec `{path}`"))?;
+        validate_spec_size(path, size)?;
+        git(&["cat-file", "blob", blob])
+    })
+}
+
+fn validate_spec_size(path: &str, size: u64) -> Result<(), String> {
+    if size > MAX_SPEC_FILE_BYTES {
+        return Err(format!("Spec `{path}` exceeds the 64 KiB file limit"));
+    }
+    Ok(())
+}
+
+fn read_spec_packet(
+    paths: &[PathBuf],
+    read: impl Fn(&str) -> Result<Vec<u8>, String>,
+) -> Result<Option<SpecPacket>, String> {
     if paths.is_empty() {
         return Ok(None);
     }
@@ -107,10 +185,6 @@ pub fn load_spec_packet(repo_path: &Path, paths: &[PathBuf]) -> Result<Option<Sp
             "At most {MAX_SPEC_FILES} spec files may be checked at once"
         ));
     }
-
-    let repo = repo_path
-        .canonicalize()
-        .map_err(|error| format!("Could not resolve repository for spec input: {error}"))?;
     let mut seen_paths = BTreeSet::new();
     let mut seen_requirements = BTreeMap::<String, String>::new();
     let mut sources = Vec::new();
@@ -124,30 +198,11 @@ pub fn load_spec_packet(repo_path: &Path, paths: &[PathBuf]) -> Result<Option<Sp
                 "Spec path `{logical_path}` was supplied more than once"
             ));
         }
-        let candidate = repo.join(relative);
-        let canonical = candidate
-            .canonicalize()
-            .map_err(|error| format!("Spec `{logical_path}` is unavailable: {error}"))?;
-        if !canonical.starts_with(&repo) || !canonical.is_file() {
-            return Err(format!(
-                "Spec `{logical_path}` must be a contained repository file"
-            ));
-        }
-        let bytes = canonical
-            .metadata()
-            .map_err(|error| format!("Could not inspect spec `{logical_path}`: {error}"))?
-            .len();
-        if bytes > MAX_SPEC_FILE_BYTES {
-            return Err(format!(
-                "Spec `{logical_path}` exceeds the 64 KiB file limit"
-            ));
-        }
-        total_bytes = total_bytes.saturating_add(bytes);
+        let source_bytes = read(&logical_path)?;
+        total_bytes = total_bytes.saturating_add(source_bytes.len() as u64);
         if total_bytes > MAX_SPEC_TOTAL_BYTES {
             return Err("Combined spec input exceeds the 256 KiB limit".into());
         }
-        let source_bytes = std::fs::read(&canonical)
-            .map_err(|error| format!("Could not read spec `{logical_path}`: {error}"))?;
         let source = std::str::from_utf8(&source_bytes)
             .map_err(|_| format!("Spec `{logical_path}` must be UTF-8 Markdown"))?;
         if looks_like_secret(source) {
