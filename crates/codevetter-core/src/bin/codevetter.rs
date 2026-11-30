@@ -153,6 +153,7 @@ Options:
   --agent <name>   Review executor: claude, gemini, codex, or cross; fix executor: claude or codex
   --test-adapter <adapter>  Explicit correctness adapter
   --test-target <path>      Explicit correctness target
+  --base-test-target <path>  Unchanged Node test from the base revision (repeatable, max 2)
   --test-name <name>        Optional exact correctness test name
   --perf-adapter <adapter>  Explicit performance adapter
   --perf-target <path>      Explicit performance target
@@ -252,6 +253,7 @@ struct CheckArguments {
     selected_requirement_ids: Vec<String>,
     review_agent: String,
     test_target: Option<LocalCheckTarget>,
+    base_test_targets: Vec<String>,
     performance_target: Option<LocalCheckTarget>,
     skip_performance: bool,
     baseline_repo_path: Option<PathBuf>,
@@ -2152,6 +2154,7 @@ async fn run_check(arguments: CheckArguments) -> Result<i32, String> {
         selected_requirement_ids: arguments.selected_requirement_ids,
         review_agent: arguments.review_agent,
         test_target: arguments.test_target,
+        base_test_targets: arguments.base_test_targets,
         performance_target: arguments.performance_target,
         skip_performance: arguments.skip_performance,
         baseline_repo_path: arguments.baseline_repo_path,
@@ -3959,6 +3962,7 @@ fn parse_check(
     let mut review_agent = "claude".to_string();
     let mut test_adapter = None;
     let mut test_target = None;
+    let mut base_test_targets = Vec::new();
     let mut test_name = None;
     let mut performance_adapter = None;
     let mut performance_target = None;
@@ -3990,6 +3994,9 @@ fn parse_check(
                 test_adapter = Some(required_value(&mut arguments, "--test-adapter")?)
             }
             "--test-target" => test_target = Some(required_value(&mut arguments, "--test-target")?),
+            "--base-test-target" => {
+                base_test_targets.push(required_value(&mut arguments, "--base-test-target")?)
+            }
             "--test-name" => test_name = Some(required_value(&mut arguments, "--test-name")?),
             "--perf-adapter" => {
                 performance_adapter = Some(required_value(&mut arguments, "--perf-adapter")?)
@@ -4049,6 +4056,7 @@ fn parse_check(
         selected_requirement_ids,
         review_agent,
         test_target,
+        base_test_targets,
         performance_target,
         skip_performance,
         baseline_repo_path,

@@ -274,6 +274,7 @@ mod tests {
                 spec_paths: Vec::new(),
                 selected_requirement_ids: Vec::new(),
                 review_agent: "codex".into(),
+                base_test_targets: Vec::new(),
                 test_target: Some(LocalCheckTarget {
                     adapter: "node-test".into(),
                     target: "test/source.test.js".into(),

@@ -54,6 +54,11 @@ fn focused_review_executes_correctness_skips_measurement_and_blocks_recursive_re
         "import test from 'node:test'; // import '../source.mjs';\ntest('unrelated failure', () => { throw new Error('unrelated'); });\n",
     )
     .unwrap();
+    std::fs::write(
+        repo.join("test/source.dynamic.test.mjs"),
+        "import test from 'node:test'; import assert from 'node:assert/strict';\nconst modulePath = '../visibility.mjs';\ntest('dynamic owner check', async () => assert.equal((await import(modulePath)).visibility, 'visible'));\n",
+    )
+    .unwrap();
     std::fs::write(repo.join("test/source.performance.test.mjs"),
         "import {writeFileSync} from 'node:fs'; writeFileSync('PERF_RAN', 'unexpected'); throw new Error('must not profile');\n").unwrap();
     git(&repo, &["init", "--initial-branch", "main"]);
@@ -133,6 +138,16 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
         "test/source.skipped.test.mjs"
     );
     assert!(!calls.exists(), "preflight must not execute the review");
+    let invalid = command("HEAD^..HEAD")
+        .args([
+            "--preflight",
+            "--base-test-target",
+            "test/source.changed.test.mjs",
+        ])
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("unchanged bytes"));
 
     let output = command("HEAD^..HEAD").output().expect("focused check");
     assert!(
@@ -183,6 +198,19 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
         receipt["independent_correctness"][0]["evidence"]["capture"]["selection"]["failed_tests"],
         1
     );
+
+    let explicit = command("HEAD~2..HEAD")
+        .args(["--base-test-target", "test/source.dynamic.test.mjs"])
+        .output()
+        .unwrap();
+    assert_eq!(explicit.status.code(), Some(1));
+    let explicit: Value = serde_json::from_slice(&explicit.stdout).unwrap();
+    assert_eq!(explicit["stages"]["correctness"]["status"], "failed");
+    assert_eq!(
+        explicit["independent_correctness"][0]["target"]["source"],
+        "base_revision_explicit"
+    );
+    assert_eq!(explicit["independent_correctness"][0]["status"], "failed");
 
     let failed_run: LocalCheckReceipt = serde_json::from_value(receipt).unwrap();
     let runtime = tokio::runtime::Builder::new_current_thread()

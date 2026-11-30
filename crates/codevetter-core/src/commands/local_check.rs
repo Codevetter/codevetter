@@ -164,6 +164,7 @@ pub struct LocalCheckInput {
     pub selected_requirement_ids: Vec<String>,
     pub review_agent: String,
     pub test_target: Option<LocalCheckTarget>,
+    pub base_test_targets: Vec<String>,
     pub performance_target: Option<LocalCheckTarget>,
     pub skip_performance: bool,
     pub baseline_repo_path: Option<PathBuf>,
@@ -646,7 +647,8 @@ async fn prepare_local_check(input: &LocalCheckInput) -> Result<PreparedLocalChe
         &source,
         correctness_target.as_ref(),
         test_plan.as_ref().ok(),
-    );
+        &input.base_test_targets,
+    )?;
     let (performance_target, performance_selection_limitation) = select_performance_target(
         input.performance_target.clone(),
         performance_plan.as_ref().ok(),
@@ -1150,50 +1152,86 @@ fn select_independent_correctness(
     source: &TrexSourceReceipt,
     primary: Option<&LocalCheckTarget>,
     plan: Option<&EvidenceScopePlan>,
-) -> Vec<IndependentCorrectnessTarget> {
-    plan.into_iter()
+    explicit: &[String],
+) -> Result<Vec<IndependentCorrectnessTarget>, String> {
+    if !explicit.is_empty() {
+        if explicit.len() > MAX_INDEPENDENT_TESTS
+            || explicit
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != explicit.len()
+        {
+            return Err("Select at most two unique --base-test-target paths".into());
+        }
+        return explicit.iter().map(|path| {
+            let target = LocalCheckTarget {
+                adapter: "node-test".into(),
+                target: path.clone(),
+                name: None,
+                source: "base_revision_explicit".into(),
+            };
+            qualify_base_test(repo, source, primary, target).ok_or_else(||
+                format!("Base test {path:?} must be a separate regular file with unchanged bytes from the base revision")
+            )
+        }).collect();
+    }
+
+    Ok(plan
+        .into_iter()
         .flat_map(|plan| &plan.candidates)
         .filter(|candidate| {
-            candidate.adapter == "node-test"
-                && !candidate.target.chars().any(char::is_control)
-                && !dedicated_performance_candidate(candidate)
-                && !source.changed_paths.contains(&candidate.target)
-                && !primary.is_some_and(|target| {
-                    target.adapter == candidate.adapter
-                        && target.target == candidate.target
-                        && target.name.is_none()
-                })
+            candidate.adapter == "node-test" && !dedicated_performance_candidate(candidate)
         })
         .filter_map(|candidate| {
             let mut target = candidate_target(candidate);
             target.name = None;
             target.source = "base_revision".into();
-            let entry = git_text(
-                repo,
-                &[
-                    "--literal-pathspecs",
-                    "ls-tree",
-                    &source.base_sha,
-                    "--",
-                    &target.target,
-                ],
-            )
-            .ok()?;
-            let (metadata, _) = entry.split_once('\t')?;
-            let (mode, blob) = metadata.split_once(" blob ")?;
-            if !matches!(mode, "100644" | "100755")
-                || !matches_base_test(repo, &target, blob)
-                || !test_imports_changed_source(repo, &target.target, &source.changed_paths)
-            {
-                return None;
-            }
-            Some(IndependentCorrectnessTarget {
-                target,
-                base_blob: blob.into(),
-            })
+            let qualified = qualify_base_test(repo, source, primary, target)?;
+            test_imports_changed_source(repo, &qualified.target.target, &source.changed_paths)
+                .then_some(qualified)
         })
         .take(MAX_INDEPENDENT_TESTS)
-        .collect()
+        .collect())
+}
+
+fn qualify_base_test(
+    repo: &Path,
+    source: &TrexSourceReceipt,
+    primary: Option<&LocalCheckTarget>,
+    target: LocalCheckTarget,
+) -> Option<IndependentCorrectnessTarget> {
+    if target.target.chars().any(char::is_control)
+        || source.changed_paths.contains(&target.target)
+        || primary.is_some_and(|primary| {
+            primary.adapter == target.adapter
+                && primary.target == target.target
+                && primary.name.is_none()
+        })
+        || validate_target(&target, false).is_err()
+    {
+        return None;
+    }
+    let entry = git_text(
+        repo,
+        &[
+            "--literal-pathspecs",
+            "ls-tree",
+            &source.base_sha,
+            "--",
+            &target.target,
+        ],
+    )
+    .ok()?;
+    let (metadata, _) = entry.split_once('\t')?;
+    let (mode, blob) = metadata.split_once(" blob ")?;
+    if !matches!(mode, "100644" | "100755") || !matches_base_test(repo, &target, blob) {
+        return None;
+    }
+    Some(IndependentCorrectnessTarget {
+        target,
+        base_blob: blob.into(),
+    })
 }
 
 fn matches_base_test(repo: &Path, target: &LocalCheckTarget, base_blob: &str) -> bool {
@@ -2024,6 +2062,7 @@ mod tests {
             selected_requirement_ids: vec![],
             review_agent: "codex".into(),
             test_target: None,
+            base_test_targets: Vec::new(),
             performance_target: None,
             skip_performance: true,
             baseline_repo_path: None,
