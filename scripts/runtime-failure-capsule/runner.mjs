@@ -412,8 +412,12 @@ async function nestedVitestRoot(root, directory) {
   const hasConfig = async (candidate) =>
     (await readdir(candidate)).some((file) => config.test(file));
   if (await hasConfig(root)) return null;
-  for (let candidate = directory; candidate !== root; candidate = dirname(candidate)) {
-    if (await hasConfig(candidate)) return relative(root, candidate).split(sep).join('/');
+  let candidate = directory;
+  let projectRoot = repositoryRelative(root, candidate);
+  while (projectRoot) {
+    if (await hasConfig(candidate)) return projectRoot;
+    candidate = dirname(candidate);
+    projectRoot = repositoryRelative(root, candidate);
   }
   return null;
 }
