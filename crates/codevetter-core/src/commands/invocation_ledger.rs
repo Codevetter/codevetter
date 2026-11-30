@@ -16,6 +16,8 @@ const MAX_ASSESSMENTS: usize = 100;
 const MAX_METADATA: usize = 16 * 1024;
 const MAX_RECEIPT: usize = 2 * 1024 * 1024;
 const MAX_ISSUE_DETAILS: usize = 200;
+const LOCAL_SESSIONS: usize = 20_000;
+const MCP_SESSIONS: usize = 1_000;
 
 struct ReadBudget {
     sessions: usize,
@@ -26,8 +28,8 @@ struct ReadBudget {
 }
 
 const LOCAL_BUDGET: ReadBudget = ReadBudget {
-    sessions: 20_000,
-    metadata_bytes: 96 * 1024 * 1024,
+    sessions: LOCAL_SESSIONS,
+    metadata_bytes: LOCAL_SESSIONS * MAX_METADATA + 1,
     receipt_bytes: 512 * 1024 * 1024,
     assessment_bytes: 32 * 1024 * 1024,
     assessment_files: 30_000,
@@ -36,9 +38,9 @@ const LOCAL_BUDGET: ReadBudget = ReadBudget {
 // A server request shares a worker pool. Keep it within the original ledger
 // entry and byte limits and bound small assessment-file opens separately.
 const MCP_BUDGET: ReadBudget = ReadBudget {
-    sessions: 1_000,
-    metadata_bytes: 4 * 1024 * 1024,
-    receipt_bytes: 24 * 1024 * 1024,
+    sessions: MCP_SESSIONS,
+    metadata_bytes: MCP_SESSIONS * MAX_METADATA + 1,
+    receipt_bytes: 12 * 1024 * 1024,
     assessment_bytes: 4 * 1024 * 1024,
     assessment_files: 2_000,
 };
@@ -187,6 +189,8 @@ fn read_ledger(
     let mut verification_limited = false;
     for name in names(&root, budget.sessions)? {
         let mut session_issues = Vec::new();
+        let mut receipt_limited = false;
+        let mut assessment_limited = false;
         let id = canonical_id(&name);
         let mut session = InvocationSession {
             invocation: Value::Null,
@@ -235,6 +239,7 @@ fn read_ledger(
                         Ok(raw) => session.receipt_bytes = Some(raw),
                         Err("byte_budget_exceeded") => {
                             verification_limited = true;
+                            receipt_limited = true;
                             session_issues
                                 .push(issue(Some(id.clone()), "receipt_scan_budget_exceeded"));
                         }
@@ -243,19 +248,25 @@ fn read_ledger(
                 }
                 match child(&dir, "assessments", true) {
                     Ok(_) if budget.assessment_files == 0 || budget.assessment_bytes == 0 => {
-                        verification_limited = true;
-                        session.assessments.push(Value::Null);
+                        assessment_limited = true;
                         session_issues
                             .push(issue(Some(id.clone()), "assessment_scan_budget_exceeded"));
                     }
                     Ok(assessments) => {
-                        for name in names(&assessments, MAX_ASSESSMENTS)
-                            .map_err(|_| "assessment_scan_limit_or_error")?
-                        {
+                        let entries = match names(&assessments, MAX_ASSESSMENTS) {
+                            Ok(entries) => entries,
+                            Err(_) => {
+                                assessment_limited = true;
+                                session_issues.push(issue(
+                                    Some(id.clone()),
+                                    "assessment_scan_limit_or_error",
+                                ));
+                                return Ok(());
+                            }
+                        };
+                        for name in entries {
                             if budget.assessment_files == 0 {
-                                verification_limited = true;
-                                session.assessments.clear();
-                                session.assessments.push(Value::Null);
+                                assessment_limited = true;
                                 session_issues.push(issue(
                                     Some(id.clone()),
                                     "assessment_scan_budget_exceeded",
@@ -281,9 +292,7 @@ fn read_ledger(
                             match value {
                                 Ok(value) => session.assessments.push(value),
                                 Err("byte_budget_exceeded") => {
-                                    verification_limited = true;
-                                    session.assessments.clear();
-                                    session.assessments.push(Value::Null);
+                                    assessment_limited = true;
                                     session_issues.push(issue(
                                         Some(id.clone()),
                                         "assessment_scan_budget_exceeded",
@@ -306,13 +315,9 @@ fn read_ledger(
                 Ok(())
             });
         if let Err(code) = loaded {
-            // Do not silently present a complete history after a bounded scan
-            // failed. A malformed record alone remains a counted exclusion.
-            if code == "assessment_scan_limit_or_error" {
-                return Err(code.into());
-            }
             session_issues.push(issue(id, code));
         }
+        verification_limited |= assessment_limited;
         if budget.metadata_bytes == 0 {
             return Err("invocation_ledger_byte_budget_exceeded".into());
         }
@@ -340,7 +345,9 @@ fn read_ledger(
         retain_issues(&mut issues, session_issues, &mut issue_count);
         // Each valid directory name is unique and is checked against its
         // metadata above. Drop the receipt bytes before opening the next one.
-        projection.push(&session, false);
+        let assessments_complete =
+            !assessment_limited && (!receipt_limited || session.assessments.is_empty());
+        projection.push_with_assessments(&session, false, assessments_complete);
     }
     let mut projection = projection.finish();
     projection.limitations.push("Explicit local ledger only; recorded receipt paths are informational. Concurrent recordings are a read snapshot, not a transaction. Hash-bound receipts and agent observations do not establish independent benefit.".into());

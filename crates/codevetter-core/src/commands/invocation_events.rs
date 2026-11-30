@@ -282,6 +282,15 @@ impl<'a> InvocationProjection<'a> {
     }
 
     pub(super) fn push(&mut self, session: &InvocationSession, duplicate: bool) {
+        self.push_with_assessments(session, duplicate, true);
+    }
+
+    pub(super) fn push_with_assessments(
+        &mut self,
+        session: &InvocationSession,
+        duplicate: bool,
+        assessments_complete: bool,
+    ) {
         if !in_repository_scope(&session.invocation, self.filter) {
             if repository_identity(&session.invocation).is_none() {
                 self.unattributed_records += 1;
@@ -297,9 +306,23 @@ impl<'a> InvocationProjection<'a> {
             return;
         }
         let (integrity, receipt) = check_receipt(&metadata, session.receipt_bytes.as_deref());
-        let (usefulness, errors) = latest_observation(session, &metadata, receipt.as_ref());
+        let (usefulness, errors) = if assessments_complete {
+            latest_observation(session, &metadata, receipt.as_ref())
+        } else {
+            (
+                None,
+                session
+                    .assessments
+                    .iter()
+                    .filter(|value| value.is_null())
+                    .count(),
+            )
+        };
         self.unreadable_assessments += errors;
-        let event = project_event(metadata, integrity, usefulness, errors);
+        let mut event = project_event(metadata, integrity, usefulness, errors);
+        if !assessments_complete {
+            event.assessment = "unavailable".into();
+        }
         if matches_filter(&event, self.filter) {
             self.activity.add(&event);
             self.records.push(event);

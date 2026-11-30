@@ -184,6 +184,21 @@ fn receipt_budget_keeps_history_and_skips_captures_for_other_tasks() {
         serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
     record["task_id"] = json!(id(91));
     std::fs::write(&metadata_path, serde_json::to_vec(&record).unwrap()).unwrap();
+    let assessments = second.join("assessments");
+    std::fs::create_dir(&assessments).unwrap();
+    for (n, outcome) in [(1, "did_not_help"), (2, "helped")] {
+        let assessment = json!({
+            "schema_version":"codevetter.skill-usefulness/v1", "assessment_id":id(n),
+            "invocation_id":id(2), "recorded_at":format!("2026-10-02T12:00:0{n}Z"),
+            "outcome":outcome, "provenance":"agent_reported", "independently_verified":false,
+            "evidence":[{"receipt_sha256":record["receipt_sha256"], "json_pointer":"/outcome/passed"}]
+        });
+        std::fs::write(
+            assessments.join(format!("{}.json", id(n))),
+            assessment.to_string(),
+        )
+        .unwrap();
+    }
     let bytes_per_receipt = std::fs::metadata(second.join("receipt.json"))
         .unwrap()
         .len() as usize;
@@ -200,6 +215,7 @@ fn receipt_budget_keeps_history_and_skips_captures_for_other_tasks() {
     )
     .unwrap();
     assert_eq!(all.projection.total, 2);
+    assert_eq!(all.projection.invocations[0].assessment, "unavailable");
     assert_eq!(
         all.projection.invocations[0].receipt_integrity,
         ReceiptIntegrity::Unavailable
@@ -225,11 +241,59 @@ fn receipt_budget_keeps_history_and_skips_captures_for_other_tasks() {
     )
     .unwrap();
     assert_eq!(selected.projection.total, 1);
+    assert_eq!(selected.projection.invocations[0].assessment, "helped");
     assert_eq!(
         selected.projection.invocations[0].receipt_integrity,
         ReceiptIntegrity::HashMatched
     );
     assert_eq!(selected.ingestion_issue_count, 0);
+}
+
+#[test]
+fn assessment_limit_preserves_confirmed_unreadable_count() {
+    let root = fixture_directory();
+    let dir = write(root.path(), 1, &record(1, "failed")).join("assessments");
+    std::fs::create_dir(&dir).unwrap();
+    for n in 1..=3 {
+        std::fs::write(dir.join(format!("{}.json", id(n))), b"{").unwrap();
+    }
+    let result = read_ledger(
+        &source(root.path()),
+        &InvocationFilter::default(),
+        0,
+        1,
+        ReadBudget {
+            assessment_files: 2,
+            ..LOCAL_BUDGET
+        },
+    )
+    .unwrap();
+    assert_eq!(result.projection.total, 1);
+    assert_eq!(result.projection.unreadable_assessments, 2);
+    assert_eq!(result.projection.invocations[0].assessment, "unavailable");
+}
+
+#[test]
+fn mcp_metadata_budget_covers_large_valid_ledgers_before_task_filtering() {
+    let root = fixture_directory();
+    for n in 1..=300 {
+        let mut metadata = record(n, "completed");
+        metadata["non_projected"] = json!("x".repeat(15_000));
+        metadata["task_id"] = json!(id(n + 1_000));
+        write(root.path(), n, &metadata);
+    }
+    let result = read_mcp_invocation_ledger(
+        &source(root.path()),
+        &InvocationFilter {
+            task_id: Some(id(1300)),
+            ..Default::default()
+        },
+        0,
+        1,
+    )
+    .unwrap();
+    assert_eq!(result.projection.total, 1);
+    assert_eq!(result.projection.invocations[0].invocation_id, id(300));
 }
 
 #[test]
@@ -332,9 +396,15 @@ fn bounded_files_and_scans_do_not_claim_complete_history() {
         )
         .unwrap();
     }
-    assert!(
-        read_invocation_ledger(&source(root.path()), &InvocationFilter::default(), 0, 1).is_err()
-    );
+    write(root.path(), 3, &record(3, "completed"));
+    let result = read(root.path());
+    assert_eq!(result.projection.total, 2);
+    assert_eq!(result.projection.invocations[0].assessment, "unassessed");
+    assert_eq!(result.projection.invocations[1].assessment, "unavailable");
+    assert!(result
+        .ingestion_issues
+        .iter()
+        .any(|issue| issue.code == "assessment_scan_limit_or_error"));
     assert!(read_invocation_ledger(
         &source(&root.path().join("missing")),
         &InvocationFilter::default(),
