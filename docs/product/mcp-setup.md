@@ -43,13 +43,8 @@ for inspection, and the installer prints their exact path.
 
 ## Prepare one repository
 
-The new `--index-history` option is **unreleased**. Version 1.14.1 requires
-opening the repository in the app and selecting **Index history** first;
-after that, the existing `mcp --enable` command works. Do not run the new flag
-against 1.14.1 and infer successful setup from an error.
-
-With a build containing the headless index option, change into the repository
-you want to expose and run:
+Check `codevetter mcp --help` for the `--index-history` flag, then run setup from
+the repository you want to expose:
 
 ```sh
 codevetter mcp --repo "$PWD" --index-history --enable --json > codevetter-mcp-setup.json
@@ -60,6 +55,13 @@ then explicitly enables one repository's opaque MCP scope. It does not fetch
 from Git remotes, install dependencies, run project scripts or call a model.
 Without `--enable`, indexing alone leaves access disabled. Re-run indexing
 after the repository changes; unavailable or incomplete evidence stays marked.
+
+Builds that include `--index-graph` can also prepare the repository's structural
+graph headlessly. Use it with `--index-history` during setup, or
+use `codevetter mcp --repo "$PWD" --index-graph --json` to refresh the graph
+independently. Graph indexing preserves the repository's current access setting.
+With `--json`, the result includes the indexed revision and snapshot metadata
+in `structural_graph`.
 
 The receipt contains `settings.enabled`, `settings.indexed`, `settings.stale`
 and a generated `settings.client_config`. Use the generated command and

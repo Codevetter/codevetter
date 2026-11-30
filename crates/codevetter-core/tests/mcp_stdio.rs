@@ -24,7 +24,12 @@ fn fresh_cli_history_index_enables_a_working_mcp_scope_without_the_app() {
     git(&repo, &["config", "user.email", "fixture@codevetter.local"]);
     git(&repo, &["config", "user.name", "CodeVetter Fixture"]);
     fs::write(repo.join("README.md"), "# Fresh MCP fixture\n").expect("file");
-    git(&repo, &["add", "README.md"]);
+    fs::write(
+        repo.join("graph_fixture.rs"),
+        "pub fn fixture_graph_symbol() -> bool { true }\n",
+    )
+    .expect("graph source file");
+    git(&repo, &["add", "README.md", "graph_fixture.rs"]);
     git(&repo, &["commit", "-m", "fixture"]);
     let invoke = |flags: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_codevetter"))
@@ -50,6 +55,20 @@ fn fresh_cli_history_index_enables_a_working_mcp_scope_without_the_app() {
         indexed["settings"]["enabled"], false,
         "Indexing is not access consent"
     );
+    let graph_index = invoke(&["--index-graph"]);
+    assert!(
+        graph_index.status.success(),
+        "{}",
+        String::from_utf8_lossy(&graph_index.stderr)
+    );
+    let graph_index: Value = serde_json::from_slice(&graph_index.stdout).expect("graph receipt");
+    assert_eq!(graph_index["settings"]["enabled"], false);
+    assert!(
+        graph_index["structural_graph"]["node_count"]
+            .as_u64()
+            .unwrap_or(0)
+            > 0
+    );
     let enabled = invoke(&["--index-history", "--enable"]);
     assert!(
         enabled.status.success(),
@@ -72,12 +91,23 @@ fn fresh_cli_history_index_enables_a_working_mcp_scope_without_the_app() {
     assert!(tools["result"]["tools"].as_array().expect("tools").len() >= 28);
     let catalog = sidecar.call_tool(3, "capability_catalog", json!({}));
     assert_ne!(catalog["result"]["isError"], true, "{catalog}");
+    let graph = sidecar.call_tool(4, "graph_query", json!({"query": "fixture_graph_symbol"}));
+    assert_ne!(graph["result"]["isError"], true, "{graph}");
+    let hits = graph["result"]["structuredContent"]["data"]["data"]["hits"]
+        .as_array()
+        .expect("graph hits");
+    assert!(
+        hits.iter()
+            .any(|hit| hit["node"]["label"] == "fixture_graph_symbol"),
+        "{graph}"
+    );
     assert!(invoke(&["--disable"]).status.success());
     let rejected = invoke(&["--index-history", "--disable"]);
     assert!(
         !rejected.status.success(),
         "Contradictory operation must fail"
     );
+    assert!(!invoke(&["--index-graph", "--clear-audit"]).status.success());
     sidecar.close();
 }
 

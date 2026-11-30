@@ -67,7 +67,9 @@ use codevetter_core::commands::session_retention::{
     run_session_retention_operation, SessionRetentionOperation, SessionRetentionPolicy,
     SessionRetentionReceipt,
 };
-use codevetter_core::commands::structural_graph::query::GraphDirection;
+use codevetter_core::commands::structural_graph::{
+    api::build_structural_graph_with_db, query::GraphDirection,
+};
 use codevetter_core::commands::tool_collectors::{
     collect_tool_evidence, CollectorKind, CollectorStatus, ToolCollectionInput,
     ToolCollectionReceipt,
@@ -121,7 +123,7 @@ Usage:
   codevetter history-roots [--add <path> | --remove <path>] [--json]
   codevetter memories [--source <opaque-id> [--diff]] [--json]
   codevetter onboarding [--complete --default-adapter <codex|claude-code>] [--json]
-  codevetter mcp --repo <path> [--index-history] [--enable | --disable | --clear-audit] [--json]
+  codevetter mcp --repo <path> [--index-history] [--index-graph] [--enable | --disable | --clear-audit] [--json]
   codevetter retention (--max-age-days <n> | --max-archive-mib <n>) [--json]
   codevetter retention (--apply <plan-id> | --checkpoint [--vacuum]) [--json]
   codevetter rubrics [--select <id> | --id <id> --name <name> --focus <text> --check <text>...] [--json]
@@ -396,6 +398,7 @@ struct QaArguments {
 struct McpArguments {
     repo_path: PathBuf,
     index_history: bool,
+    index_graph: bool,
     operation: McpSettingsOperation,
     output: OutputMode,
 }
@@ -1259,18 +1262,42 @@ async fn run_mcp(arguments: McpArguments) -> Result<i32, String> {
         )
         .await?;
     }
+    let graph = if arguments.index_graph {
+        Some(
+            build_structural_graph_with_db(
+                arguments.repo_path.to_string_lossy().into_owned(),
+                None,
+                &db,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
     let receipt = run_mcp_settings_operation(
         arguments.repo_path.to_string_lossy().into_owned(),
         arguments.operation,
         &db,
     )?;
     match arguments.output {
-        OutputMode::Json => println!(
-            "{}",
-            serde_json::to_string(&receipt)
-                .map_err(|error| format!("serialize MCP settings: {error}"))?
-        ),
-        OutputMode::Human => print!("{}", render_human_mcp(&receipt)),
+        OutputMode::Json => {
+            let mut output = serde_json::to_value(&receipt)
+                .map_err(|error| format!("serialize MCP settings: {error}"))?;
+            if let Some(graph) = graph {
+                output["structural_graph"] = serde_json::to_value(graph)
+                    .map_err(|error| format!("serialize structural graph: {error}"))?;
+            }
+            println!("{output}");
+        }
+        OutputMode::Human => {
+            print!("{}", render_human_mcp(&receipt));
+            if let Some(graph) = graph {
+                println!(
+                    "graph: indexed · {} files · {} nodes · {} edges",
+                    graph.indexed_files, graph.node_count, graph.edge_count
+                );
+            }
+        }
     }
     Ok(0)
 }
@@ -3639,6 +3666,7 @@ fn parse_onboarding(mut arguments: impl Iterator<Item = String>) -> Result<CliCo
 fn parse_mcp(mut arguments: impl Iterator<Item = String>) -> Result<CliCommand, String> {
     let mut repo_path = None;
     let mut index_history = false;
+    let mut index_graph = false;
     let mut operation = McpSettingsOperation::Read;
     let mut operation_set = false;
     let mut output = OutputMode::Human;
@@ -3646,6 +3674,7 @@ fn parse_mcp(mut arguments: impl Iterator<Item = String>) -> Result<CliCommand, 
         match argument.as_str() {
             "--repo" => repo_path = Some(PathBuf::from(required_value(&mut arguments, "--repo")?)),
             "--index-history" => index_history = true,
+            "--index-graph" => index_graph = true,
             "--enable" | "--disable" | "--clear-audit" => {
                 if operation_set {
                     return Err(
@@ -3664,17 +3693,18 @@ fn parse_mcp(mut arguments: impl Iterator<Item = String>) -> Result<CliCommand, 
             _ => return Err(format!("unknown mcp argument `{argument}`")),
         }
     }
-    if index_history
+    if (index_history || index_graph)
         && matches!(
             operation,
             McpSettingsOperation::Disable | McpSettingsOperation::ClearAudit
         )
     {
-        return Err("--index-history cannot be combined with --disable or --clear-audit".into());
+        return Err("indexing cannot be combined with --disable or --clear-audit".into());
     }
     Ok(CliCommand::Mcp(McpArguments {
         repo_path: repo_path.ok_or_else(|| "--repo is required".to_string())?,
         index_history,
+        index_graph,
         operation,
         output,
     }))

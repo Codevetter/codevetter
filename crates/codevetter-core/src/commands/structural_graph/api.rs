@@ -9,7 +9,7 @@ use super::query::{
 };
 use super::storage::{
     list_snapshot_summaries, load_latest_snapshot, load_latest_snapshot_summary,
-    load_snapshot_by_id, load_snapshot_files, persist_snapshot_with_maintenance,
+    load_snapshot_by_id, load_snapshot_files, persist_snapshot, persist_snapshot_with_maintenance,
     StructuralGraphStoredSummary,
 };
 use super::types::{
@@ -95,6 +95,15 @@ pub async fn build_structural_graph(
     app: tauri::AppHandle,
     db: State<'_, DbState>,
 ) -> Result<StructuralGraphMetadata, String> {
+    build_structural_graph_with_db(repo_path, Some(app), &db).await
+}
+
+/// Build the repository graph. A desktop caller supplies progress and maintenance context.
+pub async fn build_structural_graph_with_db(
+    repo_path: String,
+    app: Option<tauri::AppHandle>,
+    db: &DbState,
+) -> Result<StructuralGraphMetadata, String> {
     let canonical = canonical_repo_path(&repo_path)?;
     let key = canonical.to_string_lossy().to_string();
     let cancellation = StructuralGraphCancellation::default();
@@ -115,6 +124,11 @@ pub async fn build_structural_graph(
     let worker_key = task_key.clone();
     let worker_result = tokio::task::spawn_blocking(move || {
         let head = git_head(&canonical);
+        if app.is_none() && head.is_none() {
+            return Err(
+                "A readable Git HEAD is required to index the structural graph".to_string(),
+            );
+        }
         let engine = BundledTreeSitterEngine;
         let previous_state = {
             let connection = database
@@ -177,9 +191,11 @@ pub async fn build_structural_graph(
         } else {
             StructuralGraphBuildInput::full(canonical.clone(), head.clone())
         };
-        let progress_app = app.clone();
+        let run_maintenance = app.is_some();
         let progress = move |event: StructuralGraphProgress| {
-            let _ = progress_app.emit("structural-graph-progress", &event);
+            if let Some(app) = &app {
+                let _ = app.emit("structural-graph-progress", &event);
+            }
         };
         let snapshot = engine
             .build(&input, &cancellation, &progress)
@@ -187,8 +203,12 @@ pub async fn build_structural_graph(
         let connection = database
             .lock()
             .map_err(|_| "Structural graph database is unavailable".to_string())?;
-        persist_snapshot_with_maintenance(&connection, &snapshot)
-            .map_err(|error| error.to_string())?;
+        if run_maintenance {
+            persist_snapshot_with_maintenance(&connection, &snapshot)
+        } else {
+            persist_snapshot(&connection, &snapshot)
+        }
+        .map_err(|error| error.to_string())?;
         drop(connection);
         cache_snapshot(&worker_key, snapshot.clone());
         Ok::<_, String>(query::metadata(&snapshot))
