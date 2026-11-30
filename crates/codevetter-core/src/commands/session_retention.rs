@@ -168,6 +168,42 @@ pub fn compact_session_archive_with_connection(
     connection: &Connection,
     vacuum: bool,
 ) -> Result<Value, String> {
+    let (result, audit) = compact_session_archive_with_audit(connection, vacuum)?;
+    audit?;
+    Ok(result)
+}
+
+/// Keep the observed maintenance result even if recording its audit event fails.
+pub fn checkpoint_after_graph_packing(
+    connection: &Connection,
+    vacuum: bool,
+) -> SessionRetentionReceipt {
+    let result = match compact_session_archive_with_audit(connection, vacuum) {
+        Ok((mut result, audit)) => {
+            if let Err(error) = audit {
+                result["audit_error"] = json!(error);
+            }
+            result
+        }
+        Err(error) => json!({
+            "checkpointed": null,
+            "vacuumed": false,
+            "checkpoint_error": error,
+        }),
+    };
+    SessionRetentionReceipt {
+        schema_version: SESSION_RETENTION_SCHEMA_VERSION.to_string(),
+        generated_at: crate::timeutil::now_rfc3339(),
+        operation: SessionRetentionOperation::Checkpoint,
+        plan: None,
+        result: Some(result),
+    }
+}
+
+fn compact_session_archive_with_audit(
+    connection: &Connection,
+    vacuum: bool,
+) -> Result<(Value, Result<(), String>), String> {
     let conn = connection;
     let mut checkpointed = checkpoint_session_archive(conn)?;
     if vacuum {
@@ -186,6 +222,23 @@ pub fn compact_session_archive_with_connection(
         });
     }
     let created_at = crate::timeutil::now_rfc3339();
+    let audit = record_compaction_event(conn, &created_at, vacuum, checkpointed);
+    Ok((
+        json!({
+            "checkpointed": checkpointed,
+            "vacuumed": vacuum,
+            "createdAt": created_at,
+        }),
+        audit,
+    ))
+}
+
+fn record_compaction_event(
+    conn: &Connection,
+    created_at: &str,
+    vacuum: bool,
+    checkpointed: bool,
+) -> Result<(), String> {
     let event_id = format!("retention-event:{}", Uuid::new_v4());
     let latest_run_id: Option<String> = conn
         .query_row(
@@ -211,11 +264,7 @@ pub fn compact_session_archive_with_connection(
         .map_err(|error| error.to_string())?;
     }
 
-    Ok(json!({
-        "checkpointed": checkpointed,
-        "vacuumed": vacuum,
-        "createdAt": created_at,
-    }))
+    Ok(())
 }
 
 fn checkpoint_session_archive(conn: &Connection) -> Result<bool, String> {
@@ -660,6 +709,35 @@ fn bounded_id(value: &str, label: &str) -> Result<String, String> {
 mod tests {
     use super::*;
     use crate::db::schema;
+
+    #[test]
+    fn graph_packing_checkpoint_preserves_completed_vacuum_when_audit_write_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let connection = crate::db::init_db(dir.path().to_path_buf()).unwrap();
+        plan_session_retention_with_connection(
+            &connection,
+            SessionRetentionPolicy {
+                max_age_days: Some(30),
+                max_archive_bytes: None,
+            },
+        )
+        .unwrap();
+        connection.execute_batch(
+            "CREATE TRIGGER fail_compaction_audit BEFORE INSERT ON session_retention_events
+             WHEN NEW.event_type = 'compacted' BEGIN SELECT RAISE(ABORT, 'fixture audit failure'); END;",
+        ).unwrap();
+
+        let result = checkpoint_after_graph_packing(&connection, true)
+            .result
+            .unwrap();
+        assert_eq!(result["vacuumed"], true);
+        assert_eq!(result["checkpointed"], true);
+        assert!(result["audit_error"]
+            .as_str()
+            .unwrap()
+            .contains("fixture audit failure"));
+        assert!(compact_session_archive_with_connection(&connection, true).is_err());
+    }
 
     #[test]
     fn explicit_compaction_upgrades_legacy_database_and_preserves_records() {

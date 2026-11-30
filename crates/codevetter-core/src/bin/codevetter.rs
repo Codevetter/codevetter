@@ -65,8 +65,8 @@ use codevetter_core::commands::scenario_compiler_bridge::{
     ScenarioCompilerAction,
 };
 use codevetter_core::commands::session_retention::{
-    run_session_retention_operation, SessionRetentionOperation, SessionRetentionPolicy,
-    SessionRetentionReceipt,
+    checkpoint_after_graph_packing, run_session_retention_operation, SessionRetentionOperation,
+    SessionRetentionPolicy, SessionRetentionReceipt,
 };
 use codevetter_core::commands::structural_graph::{
     api::build_structural_graph_with_db, query::GraphDirection,
@@ -1214,43 +1214,33 @@ fn run_retention(arguments: RetentionArguments) -> Result<i32, String> {
         })
         .transpose()
         .map_err(|error| error.to_string())?;
-    let checkpoint = run_session_retention_operation(
-        &mut connection,
-        arguments.operation,
-        policy,
-        arguments.plan_id.as_deref(),
-        arguments.vacuum
-            && graph_packing
-                .as_ref()
-                .is_none_or(|packing| packing.error.is_none()),
-    );
-    let mut failed = graph_packing
-        .as_ref()
-        .is_some_and(|packing| packing.error.is_some());
-    let mut receipt = match checkpoint {
-        Ok(receipt) => receipt,
-        Err(error) if graph_packing.is_some() => {
-            failed = true;
-            SessionRetentionReceipt {
-                schema_version:
-                    codevetter_core::commands::session_retention::SESSION_RETENTION_SCHEMA_VERSION
-                        .into(),
-                generated_at: codevetter_core::timeutil::now_rfc3339(),
-                operation: SessionRetentionOperation::Checkpoint,
-                plan: None,
-                result: Some(serde_json::json!({
-                    "checkpointed": false,
-                    "vacuumed": false,
-                    "checkpoint_error": error,
-                })),
-            }
-        }
-        Err(error) => return Err(error),
-    };
-    if let (Some(packing), Some(result)) = (graph_packing, receipt.result.as_mut()) {
+    let (receipt, failed) = if let Some(packing) = graph_packing {
+        let mut receipt = checkpoint_after_graph_packing(
+            &connection,
+            arguments.vacuum && packing.error.is_none(),
+        );
+        let result = receipt
+            .result
+            .as_mut()
+            .expect("checkpoint returns a result");
+        let failed = packing.error.is_some()
+            || result["audit_error"].is_string()
+            || result["checkpoint_error"].is_string();
         result["graph_packing"] =
             serde_json::to_value(packing).map_err(|error| error.to_string())?;
-    }
+        (receipt, failed)
+    } else {
+        (
+            run_session_retention_operation(
+                &mut connection,
+                arguments.operation,
+                policy,
+                arguments.plan_id.as_deref(),
+                arguments.vacuum,
+            )?,
+            false,
+        )
+    };
     match arguments.output {
         OutputMode::Json => println!(
             "{}",
@@ -1283,6 +1273,8 @@ fn render_human_retention(receipt: &SessionRetentionReceipt) -> String {
                 result["checkpointed"].as_bool(),
                 result["vacuumed"].as_bool(),
             ) {
+                _ if result["checkpoint_error"].is_string() => "Session archive checkpoint failed",
+                _ if result["audit_error"].is_string() => "Session archive audit write failed",
                 (Some(false), Some(true)) => "Session archive compacted. Checkpoint deferred.",
                 (Some(false), _) => "Session archive checkpoint deferred",
                 _ => "Session archive checkpoint complete",
