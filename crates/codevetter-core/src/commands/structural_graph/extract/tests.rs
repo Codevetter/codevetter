@@ -460,6 +460,15 @@ fn malformed_unicode_and_generated_files_preserve_honest_coverage() {
         .diagnostics
         .iter()
         .any(|diagnostic| diagnostic.code == "generated_file_skipped"));
+    let dependency = extract_blob(
+        "packages/app/node_modules/dependency/index.js",
+        b"export function dependencyCode() { return 42; }",
+        1_024,
+    );
+    assert_eq!(dependency.disposition, FileDisposition::Generated);
+    assert!(dependency.nodes.iter().all(|node| node.kind == "file"));
+    assert!(dependency.edges.is_empty());
+    assert!(dependency.metrics.is_empty());
 }
 
 #[test]

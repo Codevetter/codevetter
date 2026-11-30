@@ -6,6 +6,7 @@ pub mod interchange;
 pub mod language;
 pub mod legacy;
 pub(crate) mod metrics;
+mod packed_storage;
 pub mod query;
 pub mod resolve;
 pub mod service;

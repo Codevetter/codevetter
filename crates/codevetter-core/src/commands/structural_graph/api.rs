@@ -189,6 +189,7 @@ pub async fn build_structural_graph(
             .map_err(|_| "Structural graph database is unavailable".to_string())?;
         persist_snapshot_with_maintenance(&connection, &snapshot)
             .map_err(|error| error.to_string())?;
+        drop(connection);
         cache_snapshot(&worker_key, snapshot.clone());
         Ok::<_, String>(query::metadata(&snapshot))
     })

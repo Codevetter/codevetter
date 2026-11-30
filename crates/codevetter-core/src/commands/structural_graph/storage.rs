@@ -1,3 +1,4 @@
+use super::packed_storage::{archived_counts, load_if_archived};
 use super::types::{
     GraphOrigin, GraphSourceAnchor, GraphTrust, StructuralCloneGroup, StructuralGraphCommunity,
     StructuralGraphCoverage, StructuralGraphDiagnostic, StructuralGraphEdge, StructuralGraphError,
@@ -73,23 +74,13 @@ pub fn persist_snapshot(
         )
         .map_err(storage_error("write structural graph snapshot"))?;
 
-    for table in [
-        "structural_graph_sources",
-        "structural_graph_edges",
-        "structural_graph_clone_groups",
-        "structural_graph_metric_facts",
-        "structural_graph_nodes",
-        "structural_graph_snapshot_files",
-        "structural_graph_communities",
-        "structural_graph_diagnostics",
-    ] {
-        transaction
-            .execute(
-                &format!("DELETE FROM {table} WHERE snapshot_id = ?1"),
-                params![snapshot.id],
-            )
-            .map_err(storage_error("replace structural graph projection"))?;
-    }
+    transaction
+        .execute(
+            "DELETE FROM structural_graph_packed_snapshots WHERE snapshot_id = ?1",
+            [&snapshot.id],
+        )
+        .map_err(storage_error("replace prior structural graph archive"))?;
+    clear_snapshot_rows(&transaction, &snapshot.id)?;
 
     {
         let mut statement = transaction
@@ -316,6 +307,30 @@ pub fn persist_snapshot(
         .map_err(storage_error("commit structural graph snapshot"))
 }
 
+pub(super) fn clear_snapshot_rows(
+    connection: &Connection,
+    snapshot_id: &str,
+) -> Result<(), StructuralGraphError> {
+    for table in [
+        "structural_graph_sources",
+        "structural_graph_edges",
+        "structural_graph_clone_groups",
+        "structural_graph_metric_facts",
+        "structural_graph_nodes",
+        "structural_graph_snapshot_files",
+        "structural_graph_communities",
+        "structural_graph_diagnostics",
+    ] {
+        connection
+            .execute(
+                &format!("DELETE FROM {table} WHERE snapshot_id = ?1"),
+                [snapshot_id],
+            )
+            .map_err(storage_error("replace structural graph projection"))?;
+    }
+    Ok(())
+}
+
 const PRESENT_STATE_SNAPSHOT_RETENTION: usize = 5;
 const PRESENT_STATE_PRUNE_BATCH: u32 = 4;
 
@@ -336,6 +351,7 @@ pub(crate) fn persist_snapshot_with_maintenance(
     if let Err(error) = maintenance {
         log::warn!("Structural graph storage maintenance deferred: {error}");
     }
+    super::packed_storage::schedule_archive(connection, &snapshot.repo_path);
     Ok(())
 }
 
@@ -350,7 +366,7 @@ fn prune_present_state_snapshots(
                 SELECT id, created_at,
                        row_number() OVER (PARTITION BY repo_path ORDER BY created_at DESC, id DESC) AS age_rank
                 FROM structural_graph_snapshots
-                WHERE status = 'ready'
+                WHERE status IN ('ready', 'archived')
                   AND repo_path NOT LIKE 'history:%'
                   AND repo_path NOT LIKE '%::codevetter-history'
              )
@@ -374,10 +390,24 @@ fn prune_present_state_snapshots(
         .map_err(storage_error("prune structural graph snapshots"))
 }
 
+// Keep related queries in one SQLite snapshot while archive maintenance writes.
+fn start_snapshot_read(
+    connection: &Connection,
+) -> Result<Option<rusqlite::Transaction<'_>>, StructuralGraphError> {
+    if !connection.is_autocommit() {
+        return Ok(None);
+    }
+    connection
+        .unchecked_transaction()
+        .map(Some)
+        .map_err(storage_error("start structural graph read"))
+}
+
 pub fn load_latest_snapshot(
     connection: &Connection,
     repo_path: &str,
 ) -> Result<Option<StructuralGraphSnapshot>, StructuralGraphError> {
+    let _read = start_snapshot_read(connection)?;
     let metadata = connection
         .query_row(
             "SELECT id, repo_path, repo_head, schema_version, engine_json, cursor,
@@ -412,6 +442,10 @@ pub fn load_snapshot_by_id(
     repo_path: &str,
     snapshot_id: &str,
 ) -> Result<Option<StructuralGraphSnapshot>, StructuralGraphError> {
+    let _read = start_snapshot_read(connection)?;
+    if let Some(snapshot) = load_if_archived(connection, snapshot_id, Some(repo_path))? {
+        return Ok(Some(snapshot));
+    }
     hydrate_snapshot(
         connection,
         load_snapshot_metadata_by_id(connection, repo_path, snapshot_id)?,
@@ -428,6 +462,12 @@ pub fn load_search_snapshot_by_id(
     repo_path: &str,
     snapshot_id: &str,
 ) -> Result<Option<StructuralGraphSnapshot>, StructuralGraphError> {
+    let _read = start_snapshot_read(connection)?;
+    if let Some(mut snapshot) = load_if_archived(connection, snapshot_id, Some(repo_path))? {
+        snapshot.edges.clear();
+        clear_noninteractive_payload(&mut snapshot);
+        return Ok(Some(snapshot));
+    }
     hydrate_search_snapshot(
         connection,
         load_snapshot_metadata_by_id(connection, repo_path, snapshot_id)?,
@@ -444,10 +484,23 @@ pub fn load_interactive_snapshot_by_id(
     repo_path: &str,
     snapshot_id: &str,
 ) -> Result<Option<StructuralGraphSnapshot>, StructuralGraphError> {
+    let _read = start_snapshot_read(connection)?;
+    if let Some(mut snapshot) = load_if_archived(connection, snapshot_id, Some(repo_path))? {
+        clear_noninteractive_payload(&mut snapshot);
+        return Ok(Some(snapshot));
+    }
     hydrate_interactive_snapshot(
         connection,
         load_snapshot_metadata_by_id(connection, repo_path, snapshot_id)?,
     )
+}
+
+fn clear_noninteractive_payload(snapshot: &mut StructuralGraphSnapshot) {
+    snapshot.metrics.clear();
+    snapshot.clone_groups.clear();
+    snapshot.communities.clear();
+    snapshot.files.clear();
+    snapshot.diagnostics.clear();
 }
 
 /// Load the compact edge fields needed by canonical traversal algorithms.
@@ -456,6 +509,18 @@ pub fn load_traversal_edges_by_snapshot_id(
     connection: &Connection,
     snapshot_id: &str,
 ) -> Result<Vec<StructuralGraphEdge>, StructuralGraphError> {
+    let _read = start_snapshot_read(connection)?;
+    if let Some(snapshot) = load_if_archived(connection, snapshot_id, None)? {
+        let mut edges = snapshot.edges;
+        for edge in &mut edges {
+            edge.evidence.clear();
+            edge.origin = GraphOrigin::LegacyMetadata;
+            edge.sources.clear();
+            edge.candidates.clear();
+        }
+        edges.sort_by(|left, right| left.id.cmp(&right.id));
+        return Ok(edges);
+    }
     let mut statement = connection
         .prepare(
             "SELECT id, from_id, to_id, kind, trust
@@ -489,8 +554,19 @@ pub fn load_edges_by_ids(
     snapshot_id: &str,
     edge_ids: &[String],
 ) -> Result<Vec<StructuralGraphEdge>, StructuralGraphError> {
+    let _read = start_snapshot_read(connection)?;
     if edge_ids.is_empty() {
         return Ok(Vec::new());
+    }
+    if let Some(snapshot) = load_if_archived(connection, snapshot_id, None)? {
+        let requested: std::collections::HashSet<_> = edge_ids.iter().collect();
+        let mut edges: Vec<_> = snapshot
+            .edges
+            .into_iter()
+            .filter(|edge| requested.contains(&edge.id))
+            .collect();
+        edges.sort_by(|left, right| left.id.cmp(&right.id));
+        return Ok(edges);
     }
     let mut edges = Vec::new();
     for chunk in edge_ids.chunks(250) {
@@ -801,6 +877,7 @@ pub fn list_snapshot_summaries(
     repo_path: &str,
     limit: usize,
 ) -> Result<Vec<StructuralGraphStoredSummary>, StructuralGraphError> {
+    let _read = start_snapshot_read(connection)?;
     let mut statement = connection
         .prepare(
             "SELECT s.id, s.repo_path, s.repo_head, s.schema_version, s.engine_id, s.engine_version,
@@ -808,9 +885,9 @@ pub fn list_snapshot_summaries(
                     (SELECT COUNT(*) FROM structural_graph_nodes n WHERE n.snapshot_id = s.id),
                     (SELECT COUNT(*) FROM structural_graph_edges e WHERE e.snapshot_id = s.id),
                     (SELECT COUNT(*) FROM structural_graph_diagnostics d WHERE d.snapshot_id = s.id),
-                    s.truncated
+                    s.truncated, s.status
              FROM structural_graph_snapshots s
-             WHERE s.repo_path = ?1 AND s.status = 'ready'
+             WHERE s.repo_path = ?1 AND s.status IN ('ready', 'archived')
              ORDER BY s.created_at DESC, s.id DESC
              LIMIT ?2",
         )
@@ -830,6 +907,7 @@ pub fn list_snapshot_summaries(
                 row.get::<_, i64>(9)?,
                 row.get::<_, i64>(10)?,
                 row.get::<_, i64>(11)?,
+                row.get::<_, String>(12)?,
             ))
         })
         .map_err(storage_error("query structural graph snapshot list"))?
@@ -850,7 +928,13 @@ pub fn list_snapshot_summaries(
                 edge_count,
                 diagnostic_count,
                 truncated,
+                status,
             )| {
+                let (node_count, edge_count, diagnostic_count) = if status == "archived" {
+                    archived_counts(connection, &id)?
+                } else {
+                    (node_count, edge_count, diagnostic_count)
+                };
                 Ok(StructuralGraphStoredSummary {
                     id,
                     repo_path,
@@ -874,6 +958,10 @@ pub fn load_snapshot_files(
     connection: &Connection,
     snapshot_id: &str,
 ) -> Result<Vec<StructuralGraphFileRecord>, StructuralGraphError> {
+    let _read = start_snapshot_read(connection)?;
+    if let Some(snapshot) = load_if_archived(connection, snapshot_id, None)? {
+        return Ok(snapshot.files);
+    }
     let mut statement = connection
         .prepare(
             "SELECT path, language, content_hash, disposition, byte_size, node_count, edge_count
@@ -1355,13 +1443,18 @@ fn from_json<T: serde::de::DeserializeOwned>(
     })
 }
 
-fn storage_error(action: &'static str) -> impl FnOnce(rusqlite::Error) -> StructuralGraphError {
+pub(super) fn storage_error(
+    action: &'static str,
+) -> impl FnOnce(rusqlite::Error) -> StructuralGraphError {
     move |error| StructuralGraphError::Storage(format!("Failed to {action}: {error}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::structural_graph::packed_storage::{
+        archive_superseded_snapshot, commit_archive, prepare_superseded_archive,
+    };
     use crate::commands::structural_graph::types::{
         stable_graph_id, LanguageCoverage, StructuralCloneGroup, StructuralCloneRegion,
         StructuralCodeMetrics, StructuralGraphCommunity, StructuralGraphCoverage,
@@ -1370,8 +1463,11 @@ mod tests {
     };
 
     #[test]
-    fn snapshot_round_trips_through_normalized_storage() {
-        let connection = Connection::open_in_memory().expect("memory db");
+    fn snapshot_round_trips_through_indexed_and_packed_storage() {
+        let temp = tempfile::tempdir().unwrap();
+        let database = temp.path().join("graph.db");
+        let connection = Connection::open(&database).expect("fixture db");
+        connection.execute_batch("PRAGMA journal_mode=WAL").unwrap();
         crate::db::schema::run_migrations(&connection).expect("migrations");
         let source = GraphSourceAnchor {
             path: "src/lib.rs".to_string(),
@@ -1525,16 +1621,242 @@ mod tests {
         assert_eq!(summary.node_count, 1);
         assert_eq!(summary.edge_count, 1);
         assert_eq!(summary.coverage.indexed_files, 1);
+
+        let search = load_search_snapshot_by_id(&connection, "/repo", &snapshot.id).unwrap();
+        let interactive =
+            load_interactive_snapshot_by_id(&connection, "/repo", &snapshot.id).unwrap();
+        let traversal = load_traversal_edges_by_snapshot_id(&connection, &snapshot.id).unwrap();
+        let edge_ids = vec![snapshot.edges[0].id.clone()];
+        let selected = load_edges_by_ids(&connection, &snapshot.id, &edge_ids).unwrap();
+        let mut latest = snapshot.clone();
+        latest.id = "snapshot:latest".into();
+        latest.created_at = "2026-07-13T01:00:00Z".into();
+        connection
+            .execute_batch(
+                "CREATE TRIGGER reject_archive_delete BEFORE DELETE ON structural_graph_sources
+                 WHEN OLD.snapshot_id = 'snapshot:test'
+                 BEGIN SELECT RAISE(ABORT, 'injected archive failure'); END;",
+            )
+            .unwrap();
+        persist_snapshot_with_maintenance(&connection, &latest).unwrap();
+        assert!(archive_superseded_snapshot(&connection, "/repo").is_err());
+        assert_eq!(
+            list_snapshot_summaries(&connection, "/repo", 2).unwrap()[1],
+            summary
+        );
+        assert!(load_if_archived(&connection, &snapshot.id, None)
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            load_snapshot_by_id(&connection, "/repo", &snapshot.id).unwrap(),
+            Some(snapshot.clone())
+        );
+        connection
+            .execute_batch("DROP TRIGGER reject_archive_delete")
+            .unwrap();
+        let writer = Connection::open(&database).expect("separate archive writer");
+        let prepared = prepare_superseded_archive(&connection, "/repo")
+            .unwrap()
+            .unwrap();
+        let mut replacement = snapshot.clone();
+        replacement.nodes[0].label = "replaced while packing".into();
+        persist_snapshot(&writer, &replacement).unwrap();
+        commit_archive(&connection, "/repo", prepared).unwrap();
+        assert!(load_if_archived(&connection, &snapshot.id, None)
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            load_snapshot_by_id(&connection, "/repo", &snapshot.id).unwrap(),
+            Some(replacement)
+        );
+        persist_snapshot(&writer, &snapshot).unwrap();
+
+        let prepared = prepare_superseded_archive(&writer, "/repo")
+            .unwrap()
+            .unwrap();
+        connection
+            .execute_batch("CREATE TABLE unrelated_write (marker TEXT); INSERT INTO unrelated_write VALUES ('preserved');")
+            .unwrap();
+        commit_archive(&writer, "/repo", prepared).unwrap();
+        assert_eq!(
+            load_if_archived(&writer, &snapshot.id, None).unwrap(),
+            Some(snapshot.clone())
+        );
+        persist_snapshot(&writer, &snapshot).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        {
+            let _read = start_snapshot_read(&connection).unwrap();
+            assert!(load_if_archived(&connection, &snapshot.id, None)
+                .unwrap()
+                .is_none());
+            runtime.block_on(async {
+                persist_snapshot_with_maintenance(&writer, &latest).unwrap();
+            });
+            drop(runtime);
+            assert_eq!(
+                load_if_archived(&writer, &snapshot.id, None).unwrap(),
+                Some(snapshot.clone())
+            );
+            assert!(load_if_archived(&connection, &snapshot.id, None)
+                .unwrap()
+                .is_none());
+            assert_eq!(
+                load_snapshot_by_id(&connection, "/repo", &snapshot.id).unwrap(),
+                Some(snapshot.clone())
+            );
+        }
+        let marker: String = connection
+            .query_row("SELECT marker FROM unrelated_write", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(marker, "preserved");
+
+        assert_eq!(
+            load_latest_snapshot(&connection, "/repo").unwrap(),
+            Some(latest.clone())
+        );
+        assert_eq!(
+            list_snapshot_summaries(&connection, "/repo", 2).unwrap()[1],
+            summary
+        );
+        assert_eq!(
+            load_snapshot_by_id(&connection, "/repo", &snapshot.id).unwrap(),
+            Some(snapshot.clone())
+        );
+        assert!(load_snapshot_by_id(&connection, "/another", &snapshot.id)
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            load_search_snapshot_by_id(&connection, "/repo", &snapshot.id).unwrap(),
+            search
+        );
+        assert_eq!(
+            load_interactive_snapshot_by_id(&connection, "/repo", &snapshot.id).unwrap(),
+            interactive
+        );
+        assert_eq!(
+            load_traversal_edges_by_snapshot_id(&connection, &snapshot.id).unwrap(),
+            traversal
+        );
+        assert_eq!(
+            load_edges_by_ids(&connection, &snapshot.id, &edge_ids).unwrap(),
+            selected
+        );
+        assert_eq!(
+            load_snapshot_files(&connection, &snapshot.id).unwrap(),
+            snapshot.files
+        );
+        let indexed_nodes: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM structural_graph_nodes WHERE snapshot_id = ?1",
+                [&snapshot.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(indexed_nodes, 0);
+
+        connection
+            .execute(
+                "UPDATE structural_graph_packed_snapshots
+             SET uncompressed_bytes = uncompressed_bytes + 1 WHERE snapshot_id = ?1",
+                [&snapshot.id],
+            )
+            .unwrap();
+        assert!(load_snapshot_by_id(&connection, "/repo", &snapshot.id).is_err());
+
         connection
             .execute(
                 "UPDATE structural_graph_snapshots SET engine_json = '{' WHERE id = ?1",
-                params![snapshot.id],
+                params![latest.id],
             )
             .expect("corrupt fixture snapshot");
         assert!(load_latest_snapshot(&connection, "/repo")
             .unwrap_err()
             .to_string()
             .contains("Decode structural graph engine"));
+    }
+
+    #[test]
+    #[ignore = "requires a private, immutable copy specified by CODEVETTER_GRAPH_PROBE_COPY"]
+    fn measure_packed_structural_graph_storage_on_copied_snapshots() {
+        use std::time::Instant;
+
+        let copy = std::env::var_os("CODEVETTER_GRAPH_PROBE_COPY").expect("private database copy");
+        let mut copy_uri = reqwest::Url::from_file_path(copy).expect("absolute database copy path");
+        copy_uri.query_pairs_mut().append_pair("immutable", "1");
+        let source = Connection::open_with_flags(
+            copy_uri.as_str(),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+        )
+        .expect("open copy read-only");
+        let candidates = source
+            .prepare(
+                "SELECT s.id, s.repo_path, SUM(f.node_count + f.edge_count) AS size
+                 FROM structural_graph_snapshots s
+                 JOIN structural_graph_snapshot_files f ON f.snapshot_id = s.id
+                 WHERE s.status = 'ready' AND s.repo_path NOT LIKE 'history:%'
+                   AND s.repo_path NOT LIKE '%::codevetter-history'
+                 GROUP BY s.id HAVING size > 0 ORDER BY size, s.id",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert!(candidates.len() >= 4, "sample needs multiple graph sizes");
+        for percentile in [25, 75, 100] {
+            let (id, repository) = &candidates[(candidates.len() - 1) * percentile / 100];
+            let snapshot = load_snapshot_by_id(&source, repository, id)
+                .unwrap()
+                .unwrap();
+            let temp = tempfile::tempdir().unwrap();
+            let destination = temp.path().join("graph.db");
+            let scratch = Connection::open(&destination).unwrap();
+            crate::db::schema::run_migrations(&scratch).unwrap();
+            persist_snapshot(&scratch, &snapshot).unwrap();
+            scratch.execute(
+                "INSERT INTO structural_graph_snapshots
+                 SELECT 'probe:latest', repo_path, repo_head, schema_version, engine_id, engine_version,
+                        engine_json, cursor, ignore_fingerprint, coverage_json, truncated, status,
+                        '9999-12-31T00:00:00Z' FROM structural_graph_snapshots WHERE id = ?1",
+                [id],
+            ).unwrap();
+            scratch.execute_batch("VACUUM").unwrap();
+            let indexed_bytes = destination.metadata().unwrap().len();
+            let started = Instant::now();
+            archive_superseded_snapshot(&scratch, repository).unwrap();
+            let archive_ms = started.elapsed().as_millis();
+            scratch.execute_batch("VACUUM").unwrap();
+            let packed_bytes = destination.metadata().unwrap().len();
+            let started = Instant::now();
+            let restored = load_snapshot_by_id(&scratch, repository, id)
+                .unwrap()
+                .unwrap();
+            let restore_ms = started.elapsed().as_millis();
+            assert!(
+                restored == snapshot,
+                "packed snapshot must preserve canonical evidence"
+            );
+            assert!(
+                packed_bytes < indexed_bytes,
+                "packing should reduce retained size"
+            );
+            println!(
+                "{}",
+                serde_json::json!({
+                    "sample_percentile": percentile,
+                    "nodes": snapshot.nodes.len(),
+                    "edges": snapshot.edges.len(),
+                    "indexed_bytes": indexed_bytes,
+                    "packed_bytes": packed_bytes,
+                    "archive_ms": archive_ms,
+                    "restore_ms": restore_ms,
+                })
+            );
+        }
     }
 
     #[test]
