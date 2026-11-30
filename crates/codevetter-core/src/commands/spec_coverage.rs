@@ -389,10 +389,12 @@ fn validate_relative_markdown_path(path: &Path) -> Result<String, String> {
     {
         return Err("Spec paths must be contained repository-relative paths".into());
     }
-    let logical = path
-        .to_str()
-        .ok_or_else(|| "Spec paths must be valid UTF-8".to_string())?
-        .replace('\\', "/");
+    let path_text = path.to_str().ok_or("Spec paths must be valid UTF-8")?;
+    #[cfg(unix)]
+    if path_text.contains('\\') {
+        return Err("Spec paths must use forward-slash separators".into());
+    }
+    let logical = path_text.replace('\\', "/");
     if is_sensitive_path(&logical) {
         return Err(format!("Spec `{logical}` uses a sensitive path"));
     }

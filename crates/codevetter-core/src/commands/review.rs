@@ -33,6 +33,7 @@ pub(super) struct DetachedReviewSource {
     checkout: PathBuf,
     head: String,
     tree: [u8; 32],
+    link_paths: std::collections::HashSet<String>,
 }
 
 impl DetachedReviewSource {
@@ -75,6 +76,13 @@ impl DetachedReviewSource {
         git(&["update-ref", "--no-deref", "HEAD", head])?;
         git(&["read-tree", "--reset", head])?;
         git(&["checkout-index", "--all"])?;
+        let index = git(&["ls-files", "--stage", "-z"])?;
+        let link_paths = index
+            .split(|byte| *byte == 0)
+            .filter(|entry| entry.starts_with(b"120000 "))
+            .filter_map(|entry| std::str::from_utf8(entry).ok()?.split_once('\t'))
+            .map(|(_, path)| path.to_string())
+            .collect();
 
         let tree = review_tree_fingerprint(&checkout)
             .map_err(|error| format!("Could not fingerprint the review checkout: {error}"))?;
@@ -83,6 +91,7 @@ impl DetachedReviewSource {
             checkout,
             head: head.into(),
             tree,
+            link_paths,
         })
     }
 
@@ -135,6 +144,17 @@ fn require_review_git(mut command: StdCommand) -> Result<Vec<u8>, String> {
 
 fn review_tree_fingerprint(root: &Path) -> std::io::Result<[u8; 32]> {
     let mut digest = Sha256::new();
+    // Git read operations may update the index stat cache. Track the stable
+    // metadata that can change the patch or the resolution of source objects.
+    for relative in [
+        ".git/config",
+        ".git/info/attributes",
+        ".git/objects/info/alternates",
+    ] {
+        let bytes = std::fs::read(root.join(relative))?;
+        digest.update((bytes.len() as u64).to_le_bytes());
+        digest.update(bytes);
+    }
     let mut directories = vec![PathBuf::new()];
     let mut buffer = [0; 16 * 1024];
     while let Some(directory) = directories.pop() {
@@ -2194,6 +2214,12 @@ pub(super) async fn run_cli_review_core_at(
         })
         .transpose()?;
     let review_path = source_root.unwrap_or(&repo_path);
+    let raw_diff = match source_root {
+        Some(root) => {
+            crate::commands::deterministic_review::read_target_diff_at(&target, Path::new(root))?
+        }
+        None => crate::commands::deterministic_review::read_target_diff(&target)?,
+    };
     let planning_context = json!({
         "project_description": project_description,
         "change_description": change_description,
@@ -2213,12 +2239,8 @@ pub(super) async fn run_cli_review_core_at(
         target,
         agent.clone(),
         units,
-        Path::new(review_path),
+        source_root.map(Path::new),
     );
-    let raw_diff = crate::commands::deterministic_review::read_target_diff_at(
-        &review_manifest.target,
-        Path::new(review_path),
-    )?;
 
     if raw_diff.trim().is_empty() {
         return Err("Empty diff — nothing to review".to_string());
@@ -2246,6 +2268,11 @@ pub(super) async fn run_cli_review_core_at(
         .map(|unit| unit.file_path.clone())
         .collect::<Vec<_>>();
 
+    let anchorable_changed_files = changed_files
+        .iter()
+        .filter(|file| checkout.is_none_or(|source| !source.link_paths.contains(*file)))
+        .cloned()
+        .collect::<Vec<_>>();
     let files_section = if changed_files.is_empty() {
         String::new()
     } else {
@@ -2650,7 +2677,7 @@ pub(super) async fn run_cli_review_core_at(
     for output in &mut specialist_outputs {
         let qualified = crate::commands::deterministic_review::qualify_candidates(
             review_path,
-            &changed_files,
+            &anchorable_changed_files,
             findings_from(output),
         );
         prequalification_counts.qualified += qualified.counts.qualified;
@@ -2811,7 +2838,7 @@ pub(super) async fn run_cli_review_core_at(
     } else {
         crate::commands::deterministic_review::qualify_candidates(
             review_path,
-            &changed_files,
+            &anchorable_changed_files,
             final_candidates,
         )
     };

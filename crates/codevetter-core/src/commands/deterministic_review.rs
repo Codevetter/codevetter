@@ -390,8 +390,7 @@ pub fn new_manifest(
     executor_id: String,
     units: Vec<ReviewUnit>,
 ) -> ReviewManifest {
-    let root = Path::new(&target.repository_root).to_path_buf();
-    new_manifest_from_checkout(run_id, target, executor_id, units, &root)
+    new_manifest_from_checkout(run_id, target, executor_id, units, None)
 }
 
 pub(super) fn new_manifest_from_checkout(
@@ -399,15 +398,20 @@ pub(super) fn new_manifest_from_checkout(
     target: ResolvedReviewTarget,
     executor_id: String,
     units: Vec<ReviewUnit>,
-    checkout: &Path,
+    checkout: Option<&Path>,
 ) -> ReviewManifest {
+    let rules = repository_rules_fingerprint(
+        checkout.unwrap_or_else(|| Path::new(&target.repository_root)),
+    );
+    let checkout_policy = if checkout.is_some() {
+        "\0isolated-committed-source-v1"
+    } else {
+        ""
+    };
     let policy_fingerprint = digest(
         format!(
-            "{}\0{}\0{}\0{}",
-            REVIEW_MANIFEST_SCHEMA_VERSION,
-            executor_id,
-            UNIT_PROMPT_BYTES,
-            repository_rules_fingerprint(checkout)
+            "{}\0{}\0{}\0{rules}{checkout_policy}",
+            REVIEW_MANIFEST_SCHEMA_VERSION, executor_id, UNIT_PROMPT_BYTES,
         )
         .as_bytes(),
     );
@@ -443,14 +447,22 @@ pub(super) fn new_manifest_from_checkout(
 }
 
 pub fn read_target_diff(target: &ResolvedReviewTarget) -> Result<String, String> {
-    read_target_diff_at(target, Path::new(&target.repository_root))
+    git_diff(
+        Path::new(&target.repository_root),
+        &target.requested_range,
+        None,
+    )
 }
 
 pub(super) fn read_target_diff_at(
     target: &ResolvedReviewTarget,
     root: &Path,
 ) -> Result<String, String> {
-    git_diff(root, &target.requested_range, None)
+    let diff = git_diff(root, &target.requested_range, None)?;
+    if digest(diff.as_bytes()) != target.source_fingerprint {
+        return Err("Detached review patch does not match the approved source fingerprint".into());
+    }
+    Ok(diff)
 }
 
 pub fn read_unit_diff(target: &ResolvedReviewTarget, file_path: &str) -> Result<String, String> {
@@ -1089,6 +1101,7 @@ fn git_text(root: &Path, args: &[&str]) -> Result<String, String> {
 
 fn command_output(root: &Path, args: &[String]) -> Result<String, String> {
     let output = Command::new("git")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
         .args(["-c", "core.quotepath=false"])
         .args(args)
         .current_dir(root)
