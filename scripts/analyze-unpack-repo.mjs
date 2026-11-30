@@ -2,7 +2,7 @@
 // Runs the Repo Unpack synthesis layer on a corpus record headlessly:
 // builds the same evidence-cited prompt the app uses (see
 // build_synthesis_prompt in crates/codevetter-core/src/commands/unpack.rs),
-// drives `claude -p` inside a local clone, and stores the parsed report on
+// runs the selected agent inside a local clone and stores the parsed report on
 // the corpus record. Requires a clone dir containing the repo at the scanned
 // commit.
 //
@@ -17,11 +17,15 @@ const [slug, ...rest] = process.argv.slice(2);
 const cloneFlag = rest.indexOf('--clone');
 const cloneDir = cloneFlag >= 0 ? rest[cloneFlag + 1] : null;
 const agentFlag = rest.indexOf('--agent');
-const agent = agentFlag >= 0 ? rest[agentFlag + 1] : 'claude';
+const agent = agentFlag >= 0 ? rest[agentFlag + 1] : 'codex';
 if (!slug || !cloneDir) {
   console.error(
-    'usage: node scripts/analyze-unpack-repo.mjs <slug> --clone <path> [--agent claude|codex]'
+    'usage: node scripts/analyze-unpack-repo.mjs <slug> --clone <path> [--agent codex|claude|grok]'
   );
+  process.exit(1);
+}
+if (!['codex', 'claude', 'grok'].includes(agent)) {
+  console.error('Choose a supported executor with --agent codex, claude, or grok.');
   process.exit(1);
 }
 
@@ -276,7 +280,7 @@ if (agent === 'grok') {
     .filter(Boolean);
   const last = [...messages].reverse().find((m) => m.item?.text || m.message || m.result);
   text = last?.item?.text ?? last?.message ?? last?.result ?? '';
-} else {
+} else if (agent === 'claude') {
   const raw = execFileSync(
     'claude',
     ['-p', '--output-format', 'json', '--allowedTools', 'Read Glob Grep LS WebSearch WebFetch'],
