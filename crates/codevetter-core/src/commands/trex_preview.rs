@@ -233,7 +233,7 @@ pub async fn execute_trex_preview(
         summary,
         limitations,
         duration_ms: started.elapsed().as_millis() as u64,
-        ran_at: chrono::Utc::now().to_rfc3339(),
+        ran_at: crate::timeutil::now_rfc3339(),
     };
     insert_preview_run(db, &receipt)?;
     Ok(receipt)

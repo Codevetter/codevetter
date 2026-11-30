@@ -2,6 +2,11 @@
 
 use chrono::{Local, NaiveDate, TimeZone, Utc};
 
+/// Format a receipt timestamp in UTC using the existing wire representation.
+pub fn now_rfc3339() -> String {
+    Utc::now().to_rfc3339()
+}
+
 /// Midnight at the start of `date` in the user's local timezone, expressed as
 /// a UTC `YYYY-MM-DDTHH:MM:SS` string.
 ///

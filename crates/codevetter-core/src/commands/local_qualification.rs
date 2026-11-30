@@ -1,5 +1,4 @@
 use crate::{db::queries, DbState};
-use chrono::Utc;
 use rusqlite::{params, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -136,7 +135,7 @@ fn benchmark_dashboard(
         response_bytes,
         errors,
         iterations,
-        created_at: Utc::now().to_rfc3339(),
+        created_at: crate::timeutil::now_rfc3339(),
     };
     persist_receipt(
         conn,
@@ -212,7 +211,7 @@ fn account_caches(
         "revision": revision,
         "entries": entries,
     }))?;
-    let created_at = Utc::now().to_rfc3339();
+    let created_at = crate::timeutil::now_rfc3339();
     let receipt = DiskAccountingReceipt {
         id: format!("performance-receipt:{}", Uuid::new_v4()),
         repository_revision: revision,

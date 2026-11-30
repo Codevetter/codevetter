@@ -528,7 +528,7 @@ pub async fn backfill_history_graph_with_db(
             invalidated +=
                 prune_unreachable_history(&publication, &timeline.reachable_revisions, &canonical)?;
             invalidated += prune_incompatible_history_checkpoints(&publication, &canonical)?;
-            let published_at = Utc::now().to_rfc3339();
+            let published_at = crate::timeutil::now_rfc3339();
             let fact_index_identity = if let Some(introduced) = introduced_revisions.as_ref() {
                 publish_incremental_history_facts(
                     &publication,
@@ -934,7 +934,7 @@ pub async fn add_history_annotation(
     tokio::task::spawn_blocking(move || {
         let id = format!("annotation:{}", uuid::Uuid::new_v4());
         let event_id = stable_graph_id("history-annotation-event", &id);
-        let now = Utc::now().to_rfc3339();
+        let now = crate::timeutil::now_rfc3339();
         let source = "local_user".to_string();
         let mut connection = database
             .lock()

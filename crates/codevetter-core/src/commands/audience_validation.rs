@@ -690,7 +690,7 @@ pub async fn create_audience_validation_run(
         return Err("review not found".to_string());
     }
     let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     let criteria_json = serde_json::to_string(&criteria).map_err(|error| error.to_string())?;
     conn.execute(
         "INSERT INTO audience_validation_runs (
@@ -748,7 +748,7 @@ pub async fn add_audience_validation_response(
     let id = uuid::Uuid::new_v4().to_string();
     let participant_id = clean_optional(input.participant_id)
         .unwrap_or_else(|| format!("anon-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]));
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     conn.execute(
         "INSERT INTO audience_validation_responses (
             id, run_id, participant_id, provenance, criterion, candidate_a,
@@ -794,7 +794,7 @@ pub async fn waive_audience_validation(
     let run = latest_run(&conn, &review_id)
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "create an audience validation run before waiving it".to_string())?;
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     conn.execute(
         "UPDATE audience_validation_runs
          SET waived_reason = ?2, status = 'waived', updated_at = ?3

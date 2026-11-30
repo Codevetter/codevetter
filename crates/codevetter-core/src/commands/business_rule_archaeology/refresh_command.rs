@@ -108,7 +108,7 @@ fn run_refresh(
     let job_id = format!("archaeology-job:{}", uuid::Uuid::new_v4());
     let generation_id = format!("archaeology-generation:{}", uuid::Uuid::new_v4());
     let owner_id = format!("archaeology-owner:{}", uuid::Uuid::new_v4());
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     let cancellation = StructuralGraphCancellation::default();
     let outcome = run_inventory_refresh(
         connection,
@@ -251,7 +251,7 @@ fn continue_refresh(
             connection,
             &context.job_id,
             &context.owner_id,
-            &chrono::Utc::now().to_rfc3339(),
+            &crate::timeutil::now_rfc3339(),
         )?;
     }
     for _ in 0..input.max_steps {
@@ -260,14 +260,14 @@ fn continue_refresh(
                 connection,
                 &context.job_id,
                 &context.owner_id,
-                &chrono::Utc::now().to_rfc3339(),
+                &crate::timeutil::now_rfc3339(),
             )?;
             break;
         }
         if status.state != ArchaeologyJobState::Running {
             break;
         }
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = crate::timeutil::now_rfc3339();
         match status.stage {
             ArchaeologyJobStage::Parse => {
                 let plan = status
@@ -456,7 +456,7 @@ pub async fn cancel_business_rule_archaeology_refresh(
             .lock()
             .map_err(|_| "Archaeology database is unavailable".to_string())?;
         let context = load_refresh_context(&connection, job_id.trim())?;
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = crate::timeutil::now_rfc3339();
         let status = load_job(&connection, &context.job_id)?;
         if matches!(
             status.state,

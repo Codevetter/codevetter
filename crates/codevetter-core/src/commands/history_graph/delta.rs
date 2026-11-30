@@ -206,7 +206,7 @@ pub(super) fn compute_and_persist_structural_delta_with_paths(
         path_changes,
         lineage,
         coverage_gap,
-        generated_at: Utc::now().to_rfc3339(),
+        generated_at: crate::timeutil::now_rfc3339(),
         upsert_nodes,
         upsert_edges,
         upsert_communities: after.communities.clone(),
