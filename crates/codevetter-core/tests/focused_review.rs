@@ -70,7 +70,6 @@ fn focused_review_executes_correctness_skips_measurement_and_blocks_recursive_re
     git(&repo, &["config", "user.email", "fixture@example.test"]);
     let outside = root.path().join("outside.mjs");
     std::fs::write(&outside, "outside data fixture\n").unwrap();
-    std::os::unix::fs::symlink(&outside, repo.join("linked.mjs")).unwrap();
     std::fs::write(repo.join(".gitattributes"), "source.mjs filter=fixture\n").unwrap();
     std::fs::write(
         repo.join(".gitignore"),
@@ -94,8 +93,10 @@ fn focused_review_executes_correctness_skips_measurement_and_blocks_recursive_re
     let happy_path = "import test from 'node:test'; import assert from 'node:assert/strict'; import {value} from '../source.mjs'; test('happy path', () => assert.ok(value > 0));\n";
     std::fs::write(repo.join("test/source.test.mjs"), happy_path).unwrap();
     std::fs::write(repo.join("test/source.changed.test.mjs"), happy_path).unwrap();
+    std::os::unix::fs::symlink(&outside, repo.join("linked.mjs")).unwrap();
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-m", "candidate"]);
+    git(&repo, &["config", "diff.context", "0"]);
 
     git(&repo, &["config", "filter.fixture.clean", "cat"]);
     git(&repo, &["config", "filter.fixture.smudge", "false"]);
@@ -120,11 +121,17 @@ if [ -n "$CV_REVIEW_READY" ]; then
     grep -Fxq "$CV_OUTSIDE_PATH" linked.mjs || exit 25
 fi
 if [ -n "$CV_REVIEW_MUTATE" ]; then
-    if [ -z "$CV_REVIEW_GATE" ] || mkdir "$CV_REVIEW_GATE" 2>/dev/null; then
+    if [ -z "$CV_REVIEW_GATE" ]; then
         printf 'mutated\n' > ignored-review-input
+    elif mkdir "$CV_REVIEW_GATE" 2>/dev/null; then
+        git config diff.context 0
     else
         sleep 0.3
     fi
+fi
+if [ -n "$CV_REVIEW_READY" ]; then
+    printf '%s\n' '{"findings":[{"filePath":"linked.mjs","line":1,"title":"Fixture source link","summary":"Check committed link qualification","severity":"medium"}],"score":100,"summary":"Fixture review complete"}'
+    exit 0
 fi
 printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","talk":{"files_read":["source.mjs"],"files_modified":[],"actions_summary":"Read fixture","unfinished_work":null,"key_decisions":"No defects","recommended_next_steps":"None"}}'
 "#).unwrap();
@@ -221,6 +228,12 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
     assert!(!rejected_spec.status.success());
     assert!(String::from_utf8_lossy(&rejected_spec.stderr).contains("approved commit"));
     assert!(!calls.exists());
+    let backslash_spec = command("HEAD^..HEAD")
+        .args(["--preflight", "--spec", "draft\\approved.md"])
+        .output()
+        .unwrap();
+    assert!(!backslash_spec.status.success());
+    assert!(String::from_utf8_lossy(&backslash_spec.stderr).contains("forward-slash"));
     let planned_source = format!(
         "{}..{}",
         plan["source"]["base_sha"].as_str().unwrap(),
@@ -285,6 +298,7 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
         "no_confidence"
     );
     assert_eq!(receipt["stages"]["review"]["evidence"]["agent"], "codex");
+    assert_eq!(receipt["stages"]["review"]["evidence"]["findings_count"], 0);
     assert_eq!(receipt["stages"]["performance"]["status"], "skipped");
     assert_eq!(receipt["stages"]["optimization"]["status"], "skipped");
     assert!(receipt["stages"]["performance"]["target"].is_null());
