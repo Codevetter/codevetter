@@ -50,7 +50,7 @@ fn focused_review_executes_correctness_skips_measurement_and_blocks_recursive_re
     )
     .unwrap();
     std::fs::write(
-        repo.join("test/source.unrelated.test.mjs"),
+        repo.join("test/source.comment-only.test.mjs"),
         "import test from 'node:test'; // import '../source.mjs';\ntest('unrelated failure', () => { throw new Error('unrelated'); });\n",
     )
     .unwrap();
@@ -128,6 +128,10 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
         "test/source.acceptance.test.mjs"
     );
     assert_eq!(planned[0]["target"]["source"], "base_revision");
+    assert_eq!(
+        planned[1]["target"]["target"],
+        "test/source.skipped.test.mjs"
+    );
     assert!(!calls.exists(), "preflight must not execute the review");
 
     let output = command("HEAD^..HEAD").output().expect("focused check");
