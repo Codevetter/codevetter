@@ -2105,6 +2105,9 @@ pub(super) async fn run_cli_review_core_at(
     // 1. Resolve a safe immutable target and create the zero-model coverage manifest
     // before any provider process starts. Unknown option-like ranges fail closed.
     let target = crate::commands::deterministic_review::resolve_target(&repo_path, &diff_range)?;
+    if checkout.is_some_and(|source| source.head != target.head_sha || !source.is_clean()) {
+        return Err("Detached review source changed before executor dispatch".into());
+    }
     let source_root = checkout
         .map(|source| {
             source
@@ -2434,6 +2437,13 @@ pub(super) async fn run_cli_review_core_at(
             let (idx, started_at, outcome) = joined.map_err(|e| format!("Task join error: {e}"))?;
             results[idx] = Some((started_at, outcome));
         }
+    }
+
+    if checkout.is_some_and(|source| !source.is_clean()) {
+        review_manifest.stale = true;
+        let conn = db.0.lock().map_err(|e| e.to_string())?;
+        crate::commands::deterministic_review::persist_manifest(&conn, &review_manifest, "stale")?;
+        return Err("Detached review source changed during specialist execution".into());
     }
 
     for (idx, slot) in results.into_iter().enumerate() {

@@ -65,6 +65,9 @@ if [ -n "$CV_REVIEW_READY" ]; then
     done
     grep -Fxq 'export const value = 2;' source.mjs || exit 23
 fi
+if [ -n "$CV_REVIEW_MUTATE" ]; then
+    printf 'mutated\n' > source.mjs
+fi
 printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","talk":{"files_read":["source.mjs"],"files_modified":[],"actions_summary":"Read fixture","unfinished_work":null,"key_decisions":"No defects","recommended_next_steps":"None"}}'
 "#).unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -167,6 +170,23 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
     assert!(!repo.join("PERF_RAN").exists());
     let prior_calls = std::fs::read(&calls).expect("fixture review executed");
     assert!(!prior_calls.is_empty());
+
+    let mutated = command()
+        .args(["--task", "Test detached source integrity"])
+        .env("CV_REVIEW_MUTATE", "1")
+        .output()
+        .unwrap();
+    let receipt: Value = serde_json::from_slice(&mutated.stdout).unwrap();
+    let review = &receipt["stages"]["review"];
+    assert_eq!(review["status"], "no_confidence");
+    assert!(review["limitations"]
+        .to_string()
+        .contains("Detached review source changed"));
+    assert_eq!(
+        std::fs::read_to_string(repo.join("source.mjs")).unwrap(),
+        "export const value = 2;\n"
+    );
+    let prior_calls = std::fs::read(&calls).unwrap();
 
     let blocked = command().env("CODEVETTER_REVIEWER", "1").output().unwrap();
     assert!(!blocked.status.success());
