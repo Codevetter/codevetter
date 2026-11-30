@@ -3,7 +3,7 @@
 //! A fix attempt never edits, commits, or merges into the selected checkout. It
 //! materializes the exact source receipt head as a detached Git worktree under
 //! CodeVetter's app-data directory, lets one explicitly confirmed coding agent
-//! edit there, reruns the recorded correctness target, and reviews only the
+//! edit there, reruns the recorded correctness targets, and reviews only the
 //! resulting worktree diff. The retained worktree remains owner-inspectable
 //! until a separately confirmed discard operation removes it.
 
@@ -25,7 +25,7 @@ use super::fix_packet::{
     build_agent_fix_packet, load_local_check_receipt, AgentFixPacketReceipt, FixPacketFinding,
 };
 use super::local_check::{
-    rerun_fix_correctness_target, LocalCheckReceipt, LocalCheckStage, LocalCheckStatus,
+    rerun_fix_correctness, LocalCheckReceipt, LocalCheckStage, LocalCheckStatus,
 };
 use super::review::{resolve_cli_path, run_cli_review_core};
 
@@ -271,12 +271,8 @@ pub async fn execute_fix_attempt(
     }
 
     let diff_check = run_diff_check(&worktree_path);
-    let correctness = rerun_fix_correctness_target(
-        &worktree_path,
-        source_receipt.stages.correctness.target.clone(),
-        input.timeout_ms,
-    )
-    .await;
+    let correctness =
+        rerun_fix_correctness(&worktree_path, &source_receipt, input.timeout_ms).await;
     let correctness_projection = project_correctness(&correctness);
     let review = if diff_check.status == "passed" {
         run_fix_review(
@@ -307,7 +303,7 @@ pub async fn execute_fix_attempt(
     let mut limitations = vec![
         "The isolated worktree is retained for owner inspection; CodeVetter did not commit, merge, push, or modify the selected checkout."
             .into(),
-        "A fixed status is bounded to the recorded correctness target and source-qualified re-review; it is not a general proof of the repository."
+        "A fixed status is limited to the recorded correctness tests and source-qualified re-review."
             .into(),
     ];
     if correctness_projection.status == "no_confidence" {
@@ -913,7 +909,7 @@ fn classify_findings(
                     finding_id: finding.id.clone(),
                     status: "reproduced".into(),
                     reason: if correctness.status == "failed" {
-                        "The recorded correctness target still fails".into()
+                        "A recorded correctness test still fails".into()
                     } else {
                         "Source-qualified re-review reproduced the finding".into()
                     },
@@ -922,7 +918,7 @@ fn classify_findings(
                 FixFindingRecheck {
                     finding_id: finding.id.clone(),
                     status: "fixed".into(),
-                    reason: "The recorded correctness target passed and re-review did not reproduce the finding"
+                    reason: "The recorded correctness tests passed and re-review did not reproduce the finding"
                         .into(),
                 }
             } else {

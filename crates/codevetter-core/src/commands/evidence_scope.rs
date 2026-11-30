@@ -461,6 +461,25 @@ fn discover_targets(root: &Path, files: &[String]) -> Vec<DiscoveredTarget> {
 }
 
 fn javascript_runner(path: &str, content: &str) -> Result<Option<&'static str>, ()> {
+    let mut runner = None;
+    for source in runtime_module_sources(path, content)? {
+        let adapter = match source {
+            "'node:test'" | "\"node:test\"" => Some("node-test"),
+            "'vitest'" | "\"vitest\"" => Some("vitest"),
+            "'@playwright/test'" | "\"@playwright/test\"" => Some("playwright"),
+            _ => None,
+        };
+        if let Some(adapter) = adapter {
+            if runner.is_some_and(|previous| previous != adapter) {
+                return Err(());
+            }
+            runner = Some(adapter);
+        }
+    }
+    Ok(runner)
+}
+
+fn runtime_module_sources<'a>(path: &str, content: &'a str) -> Result<Vec<&'a str>, ()> {
     let language = SupportedLanguage::from_path(Path::new(path)).ok_or(())?;
     let mut parser = tree_sitter::Parser::new();
     parser
@@ -470,33 +489,56 @@ fn javascript_runner(path: &str, content: &str) -> Result<Option<&'static str>, 
     if tree.root_node().has_error() {
         return Err(());
     }
-    let mut runner = None;
+    let mut sources = Vec::new();
     let mut cursor = tree.walk();
     loop {
         let node = cursor.node();
         if let Some(source) = runner_module_source(node, content) {
-            let adapter = match source {
-                "'node:test'" | "\"node:test\"" => Some("node-test"),
-                "'vitest'" | "\"vitest\"" => Some("vitest"),
-                "'@playwright/test'" | "\"@playwright/test\"" => Some("playwright"),
-                _ => None,
-            };
-            if let Some(adapter) = adapter {
-                if runner.is_some_and(|previous| previous != adapter) {
-                    return Err(());
-                }
-                runner = Some(adapter);
-            }
+            sources.push(source);
         }
         if cursor.goto_first_child() {
             continue;
         }
         while !cursor.goto_next_sibling() {
             if !cursor.goto_parent() {
-                return Ok(runner);
+                return Ok(sources);
             }
         }
     }
+}
+
+pub(super) fn test_imports_changed_source(root: &Path, target: &str, changed: &[String]) -> bool {
+    let mut remaining = MAX_FILE_BYTES;
+    let content = bounded_file_text(root, target, &mut remaining);
+    runtime_module_sources(target, &content).is_ok_and(|sources| {
+        sources.into_iter().any(|source| {
+            let Some(local) = source.get(1..source.len().saturating_sub(1)) else {
+                return false;
+            };
+            let Some(imported) = relative_module_path(target, local) else {
+                return false;
+            };
+            changed
+                .iter()
+                .any(|path| priority_source_path(path) && Path::new(path) == imported)
+        })
+    })
+}
+
+fn relative_module_path(target: &str, specifier: &str) -> Option<PathBuf> {
+    if !specifier.starts_with("./") && !specifier.starts_with("../") {
+        return None;
+    }
+    let mut path = Path::new(target).parent()?.to_path_buf();
+    for component in Path::new(specifier).components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(segment) => path.push(segment),
+            Component::ParentDir if path.pop() => {}
+            _ => return None,
+        }
+    }
+    Some(path)
 }
 
 fn runner_module_source<'a>(node: tree_sitter::Node<'_>, content: &'a str) -> Option<&'a str> {
@@ -947,7 +989,7 @@ fn assess_check_priority(
     priority
 }
 
-fn priority_source_path(path: &str) -> bool {
+pub(crate) fn priority_source_path(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     safe_relative(path)
         && !excluded_path(path)
