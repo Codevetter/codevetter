@@ -478,8 +478,18 @@ private struct RunEvidenceIndex: View {
   let run: StoredVerificationRun
   @State private var showsAllEvidence = false
 
+  private var testingFeedback: LocalCheckFeedback? {
+    run.localCheckReceipt.flatMap { LocalCheckFeedback(receipt: $0) }
+  }
+
+  private var performanceFeedback: PairedPerformanceFeedback? {
+    guard let stages = run.localCheckReceipt?.stages else { return nil }
+    return PairedPerformanceFeedback(result: stages.performance.evidence)
+      ?? PairedPerformanceFeedback(result: stages.optimization.evidence)
+  }
+
   private var isEmpty: Bool {
-    run.indexedEvidenceCount == 0
+    run.indexedEvidenceCount == 0 && testingFeedback == nil && performanceFeedback == nil
   }
 
   var body: some View {
@@ -491,6 +501,12 @@ private struct RunEvidenceIndex: View {
     } else {
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 5) {
+          if let feedback = testingFeedback {
+            LocalCheckFeedbackView(feedback: feedback)
+          }
+          if let feedback = performanceFeedback {
+            PairedPerformanceFeedbackView(feedback: feedback)
+          }
           ForEach(
             Array(run.changedPaths.prefix(showsAllEvidence ? run.changedPaths.count : 3)),
             id: \.self
@@ -1429,6 +1445,9 @@ private struct ReceiptDeskView: View {
   private func reviewEvidence(_ receipt: VerificationReceipt) -> some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 9) {
+        if let feedback = LocalCheckFeedback(receipt: receipt) {
+          LocalCheckFeedbackView(feedback: feedback)
+        }
         if let coverage = receipt.specCoverage {
           SpecCoverageEvidenceCard(coverage: coverage)
         }

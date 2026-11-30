@@ -1136,6 +1136,7 @@ public struct PerformanceRunReceipt: Codable, Sendable {
     }
     return result.value(at: "diagnosis", "summary")?.stringValue
       ?? result.value(at: "decision", "reason")?.stringValue
+      ?? result.value(at: "verdict", "reason")?.stringValue
       ?? result.value(at: "next_action", "summary")?.stringValue
       ?? "The Rust performance engine returned a bounded receipt."
   }
@@ -1465,6 +1466,7 @@ public struct VerificationReceipt: Codable, Sendable {
   public let correctnessTarget: VerificationTarget?
   public let performanceTarget: VerificationTarget?
   public let stages: VerificationStages?
+  public let independentCorrectness: [VerificationStage]?
   public let specCoverage: VerificationSpecCoverage?
   public let limitations: [String]
 
@@ -1476,6 +1478,7 @@ public struct VerificationReceipt: Codable, Sendable {
     case repoPath = "repo_path"
     case task, source, status, verdict, stages, limitations
     case standardsPack = "standards_pack"
+    case independentCorrectness = "independent_correctness"
     case specCoverage = "spec_coverage"
     case correctnessTarget = "correctness_target"
     case performanceTarget = "performance_target"
@@ -1498,6 +1501,8 @@ public struct VerificationReceipt: Codable, Sendable {
     performanceTarget = try container.decodeIfPresent(
       VerificationTarget.self, forKey: .performanceTarget)
     stages = try? container.decode(VerificationStages.self, forKey: .stages)
+    independentCorrectness = try? container.decodeIfPresent(
+      [VerificationStage].self, forKey: .independentCorrectness)
     specCoverage = try? container.decode(VerificationSpecCoverage.self, forKey: .specCoverage)
     limitations = (try? container.decode([String].self, forKey: .limitations)) ?? []
   }
