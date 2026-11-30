@@ -1661,7 +1661,7 @@ mod tests {
         let mut replacement = snapshot.clone();
         replacement.nodes[0].label = "replaced while packing".into();
         persist_snapshot(&writer, &replacement).unwrap();
-        commit_archive(&connection, "/repo", prepared).unwrap();
+        commit_archive(&connection, prepared).unwrap();
         assert!(load_if_archived(&connection, &snapshot.id, None)
             .unwrap()
             .is_none());
@@ -1677,7 +1677,7 @@ mod tests {
         connection
             .execute_batch("CREATE TABLE unrelated_write (marker TEXT); INSERT INTO unrelated_write VALUES ('preserved');")
             .unwrap();
-        commit_archive(&writer, "/repo", prepared).unwrap();
+        commit_archive(&writer, prepared).unwrap();
         assert_eq!(
             load_if_archived(&writer, &snapshot.id, None).unwrap(),
             Some(snapshot.clone())
@@ -1888,6 +1888,8 @@ mod tests {
         insert_graph("b:old", "/repo-b", "2026-01-01");
         insert_graph("b:current", "/repo-b", "2026-01-02");
         insert_graph("c:single", "/repo-c", "2026-01-01");
+        insert_graph("d:old", "/repo-d", "2026-01-02");
+        insert_graph("d:current", "/repo-d", "2026-01-03");
         insert_graph("h:old", "history:/repo-a", "2026-01-01");
         insert_graph("h:current", "history:/repo-a", "2026-01-02");
         insert_graph("h2:old", "/repo-a::codevetter-history", "2026-01-01");
@@ -1909,12 +1911,34 @@ mod tests {
 
         let first = super::super::pack_superseded_snapshots(&connection, None).unwrap();
         assert_eq!(first.archived, 8);
-        assert_eq!(first.next_after.as_deref(), Some("a:08"));
+        assert!(first.next_after.is_some());
+        connection
+            .execute(
+                "DELETE FROM structural_graph_snapshots WHERE id = 'a:08'",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute_batch(
+                "CREATE TRIGGER fail_archive BEFORE INSERT ON structural_graph_packed_snapshots
+             WHEN NEW.snapshot_id = 'd:old' BEGIN SELECT RAISE(ABORT, 'fixture failure'); END;",
+            )
+            .unwrap();
         let second =
             super::super::pack_superseded_snapshots(&connection, first.next_after.as_deref())
                 .unwrap();
         assert_eq!(second.archived, 1);
-        assert_eq!(second.next_after, None);
+        assert!(second.error.as_deref().unwrap().contains("fixture failure"));
+        assert!(second.next_after.is_some());
+        connection
+            .execute_batch("DROP TRIGGER fail_archive")
+            .unwrap();
+        let resumed =
+            super::super::pack_superseded_snapshots(&connection, second.next_after.as_deref())
+                .unwrap();
+        assert_eq!(resumed.archived, 1);
+        assert_eq!(resumed.next_after, None);
+        assert_eq!(resumed.error, None);
         let indexed = connection
             .prepare("SELECT id FROM structural_graph_snapshots WHERE status = 'ready' ORDER BY id")
             .unwrap()
@@ -1930,6 +1954,7 @@ mod tests {
                 "a:09",
                 "b:current",
                 "c:single",
+                "d:current",
                 "h2:current",
                 "h2:old",
                 "h:current",

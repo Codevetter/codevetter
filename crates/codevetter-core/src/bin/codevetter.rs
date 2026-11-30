@@ -126,7 +126,7 @@ Usage:
   codevetter onboarding [--complete --default-adapter <codex|claude-code>] [--json]
   codevetter mcp --repo <path> [--index-history] [--index-graph] [--enable | --disable | --clear-audit] [--json]
   codevetter retention (--max-age-days <n> | --max-archive-mib <n>) [--json]
-  codevetter retention (--apply <plan-id> | --checkpoint [--pack-graphs [--graph-after <snapshot-id>]] [--vacuum]) [--json]
+  codevetter retention (--apply <plan-id> | --checkpoint [--pack-graphs [--graph-after <cursor>]] [--vacuum]) [--json]
   codevetter rubrics [--select <id> | --id <id> --name <name> --focus <text> --check <text>...] [--json]
   codevetter collect --range <base..head> --collector <name> [--collector <name> ...] [--rust-manifest <path>] [--rust-test <name>] [--advisory-db <path>] [--repo <path>] [--json]
   codevetter capabilities [--json | --schema]
@@ -1214,13 +1214,39 @@ fn run_retention(arguments: RetentionArguments) -> Result<i32, String> {
         })
         .transpose()
         .map_err(|error| error.to_string())?;
-    let mut receipt = run_session_retention_operation(
+    let checkpoint = run_session_retention_operation(
         &mut connection,
         arguments.operation,
         policy,
         arguments.plan_id.as_deref(),
-        arguments.vacuum,
-    )?;
+        arguments.vacuum
+            && graph_packing
+                .as_ref()
+                .is_none_or(|packing| packing.error.is_none()),
+    );
+    let mut failed = graph_packing
+        .as_ref()
+        .is_some_and(|packing| packing.error.is_some());
+    let mut receipt = match checkpoint {
+        Ok(receipt) => receipt,
+        Err(error) if graph_packing.is_some() => {
+            failed = true;
+            SessionRetentionReceipt {
+                schema_version:
+                    codevetter_core::commands::session_retention::SESSION_RETENTION_SCHEMA_VERSION
+                        .into(),
+                generated_at: codevetter_core::timeutil::now_rfc3339(),
+                operation: SessionRetentionOperation::Checkpoint,
+                plan: None,
+                result: Some(serde_json::json!({
+                    "checkpointed": false,
+                    "vacuumed": false,
+                    "checkpoint_error": error,
+                })),
+            }
+        }
+        Err(error) => return Err(error),
+    };
     if let (Some(packing), Some(result)) = (graph_packing, receipt.result.as_mut()) {
         result["graph_packing"] =
             serde_json::to_value(packing).map_err(|error| error.to_string())?;
@@ -1233,7 +1259,7 @@ fn run_retention(arguments: RetentionArguments) -> Result<i32, String> {
         ),
         OutputMode::Human => print!("{}", render_human_retention(&receipt)),
     }
-    Ok(0)
+    Ok(if failed { 2 } else { 0 })
 }
 
 fn render_human_retention(receipt: &SessionRetentionReceipt) -> String {
