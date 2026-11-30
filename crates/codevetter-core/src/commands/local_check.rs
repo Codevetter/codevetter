@@ -835,9 +835,11 @@ fn validate_input(input: &LocalCheckInput) -> Result<(), String> {
     }
     if !matches!(
         input.review_agent.as_str(),
-        "claude" | "gemini" | "codex" | "cross"
+        "claude" | "gemini" | "codex" | "antigravity" | "cross"
     ) {
-        return Err("Review agent must be `claude`, `gemini`, `codex`, or `cross`".into());
+        return Err(
+            "Review agent must be `claude`, `gemini`, `antigravity`, `codex`, or `cross`".into(),
+        );
     }
     if !(2..=10).contains(&input.samples) {
         return Err("Performance samples must be between 2 and 10".into());

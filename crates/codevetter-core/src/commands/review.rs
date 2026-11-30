@@ -1591,10 +1591,11 @@ async fn run_agent_json_in_checkout(
     max_output_bytes: usize,
     cancellation: Arc<AtomicBool>,
 ) -> Result<(Value, String), String> {
-    if !matches!(cli_cmd, "claude" | "gemini" | "codex") {
+    if !matches!(cli_cmd, "claude" | "gemini" | "codex" | "antigravity") {
         return Err(format!("Unsupported review executor: {cli_cmd}"));
     }
-    if cli_path == cli_cmd && resolve_cli_path(cli_cmd) == cli_cmd {
+    let binary = review_executor_binary(cli_cmd);
+    if cli_path == binary && resolve_cli_path(binary) == binary {
         return Err(format!(
             "Review executor `{cli_cmd}` is unavailable. Install it or select another configured executor."
         ));
@@ -1691,15 +1692,52 @@ async fn run_agent_json_in_checkout(
             review_executor_failure_detail(&stdout, &stderr)
         ));
     }
-    let raw_output =
+    let output =
         String::from_utf8(stdout).map_err(|_| format!("{cli_cmd} returned non-UTF-8 output"))?;
+    let raw_output = if cli_cmd == "antigravity" {
+        antigravity_response(&output)?
+    } else {
+        output
+    };
 
     let json_str = extract_json_from_output(&raw_output)
         .ok_or_else(|| format!("Could not find JSON in {cli_cmd} output"))?;
     let parsed: Value =
         serde_json::from_str(&json_str).map_err(|e| format!("Failed to parse JSON: {e}"))?;
+    if cli_cmd == "antigravity" && parsed.get("findings").and_then(Value::as_array).is_none() {
+        return Err("Antigravity review output is missing its findings array".to_string());
+    }
 
     Ok((parsed, raw_output))
+}
+
+fn antigravity_response(output: &str) -> Result<String, String> {
+    let result: Value = serde_json::from_str(output)
+        .map_err(|_| "Antigravity returned an invalid JSON result".to_string())?;
+    if result.get("status").and_then(Value::as_str) != Some("SUCCESS") {
+        let detail = result
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("no provider diagnostic")
+            .chars()
+            .take(2_048)
+            .collect::<String>();
+        return Err(format!("Antigravity did not complete the review: {detail}"));
+    }
+    result
+        .get("response")
+        .and_then(Value::as_str)
+        .filter(|response| !response.trim().is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "Antigravity returned an empty review response".to_string())
+}
+
+fn review_executor_binary(agent: &str) -> &str {
+    if agent == "antigravity" {
+        "agy"
+    } else {
+        agent
+    }
 }
 
 fn review_executor_failure_detail(stdout: &[u8], stderr: &[u8]) -> String {
@@ -1730,6 +1768,21 @@ fn review_executor_arguments(cli_cmd: &str, prompt: &str) -> Vec<String> {
             .into_iter()
             .map(ToOwned::to_owned)
             .collect(),
+        "antigravity" => [
+            "--model",
+            "gemini-4-hydrogen-high",
+            "--sandbox",
+            "--disable-slash-commands",
+            "--settings",
+            r#"{"toolPermission":"request-review","allowNonWorkspaceAccess":false,"permissions":{"deny":["write_file(*)","command(*)","unsandboxed(*)","mcp(*)","read_url(*)","execute_url(*)","download_url(*)"]}}"#,
+            "--output-format",
+            "json",
+            "-p",
+            prompt,
+        ]
+        .into_iter()
+        .map(ToOwned::to_owned)
+        .collect(),
         "codex" => [
             "exec",
             "--ephemeral",
@@ -2142,7 +2195,7 @@ pub async fn set_finding_disposition(
     Ok(json!({ "updated": updated }))
 }
 
-/// Run a code review via a CLI agent (claude, gemini, or codex).
+/// Run a code review via an explicitly selected CLI agent.
 ///
 /// 1. Gets the git diff for the given range
 /// 2. Builds a review prompt and spawns the agent CLI
@@ -2214,10 +2267,19 @@ pub(super) async fn run_cli_review_core_at(
 ) -> Result<Value, String> {
     ensure_review_author()?;
     let agent = agent.unwrap_or_else(|| DEFAULT_AGENT_EXECUTOR.to_string());
-    if !matches!(agent.as_str(), "claude" | "gemini" | "codex") {
+    if !matches!(
+        agent.as_str(),
+        "claude" | "gemini" | "codex" | "antigravity"
+    ) {
         return Err(format!(
-            "Unsupported review executor `{agent}`. Choose `claude`, `gemini`, or `codex`."
+            "Unsupported review executor `{agent}`. Choose `claude`, `gemini`, `antigravity`, or `codex`."
         ));
+    }
+    if agent == "antigravity" && checkout.is_none() {
+        return Err(
+            "Antigravity review requires a detached committed target through codevetter check"
+                .into(),
+        );
     }
     let qa_runs = qa_runs.unwrap_or_default();
     let start_time = std::time::Instant::now();
@@ -2290,6 +2352,31 @@ pub(super) async fn run_cli_review_core_at(
     if raw_diff.trim().is_empty() {
         return Err("Empty diff — nothing to review".to_string());
     }
+    // Keep repository hooks and customizations out of the provider's workspace.
+    let antigravity_workspace = if agent == "antigravity" {
+        let directory = tempfile::tempdir()
+            .map_err(|error| format!("Could not create an isolated review directory: {error}"))?;
+        std::fs::write(directory.path().join("review.diff"), &raw_diff)
+            .map_err(|error| format!("Could not stage the committed review diff: {error}"))?;
+        Some(directory)
+    } else {
+        None
+    };
+    let executor_path = antigravity_workspace
+        .as_ref()
+        .map(|directory| {
+            directory
+                .path()
+                .to_str()
+                .ok_or("Review directory must be UTF-8")
+        })
+        .transpose()?
+        .unwrap_or(review_path);
+    let antigravity_diff_context = if antigravity_workspace.is_some() {
+        "Use the file-read tool to inspect review.diff in this isolated workspace. It holds the complete committed diff. Source context beyond the diff and the prompt is unavailable. Describe any review limits this creates."
+    } else {
+        ""
+    };
     {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         crate::commands::deterministic_review::claim_manifest(&conn, &review_manifest)?;
@@ -2447,12 +2534,12 @@ pub(super) async fn run_cli_review_core_at(
         qa_runs.len(),
     );
     let coordinator_context_section = format!(
-        "{context_inventory_section}{conventions_section}{files_section}{blast_section}{history_section}{graph_section}{qa_evidence_section}{evidence_section}{procedure_section}"
+        "{context_inventory_section}{conventions_section}{files_section}{blast_section}{history_section}{graph_section}{qa_evidence_section}{evidence_section}{procedure_section}{antigravity_diff_context}"
     );
 
     // 4. Spawn the CLI agent for the selected tier/specialists.
     let cli_cmd = agent.as_str();
-    let cli_path = resolve_cli_path(cli_cmd);
+    let cli_path = resolve_cli_path(review_executor_binary(cli_cmd));
 
     let mut raw_outputs: Vec<String> = Vec::new();
     let mut prompts_used: Vec<String> = Vec::new();
@@ -2488,7 +2575,13 @@ pub(super) async fn run_cli_review_core_at(
 
     let mut execution_batches: Vec<(Vec<usize>, String, String)> = Vec::new();
     if !pending_units.is_empty() {
-        let review_diff = if requires_unit_execution {
+        let review_diff = if antigravity_workspace.is_some() {
+            if requires_unit_execution {
+                antigravity_diff_context.to_string()
+            } else {
+                format!("{antigravity_diff_context}\n\n{diff_text}")
+            }
+        } else if requires_unit_execution {
             large_diff_review_instruction(&diff_range, diff_text.len())
         } else {
             diff_text.clone()
@@ -2570,11 +2663,11 @@ pub(super) async fn run_cli_review_core_at(
             let cli_path = cli_path.clone();
             let cli_cmd = cli_cmd.to_string();
             let repo_path = repo_path.clone();
-            let review_path = review_path.to_string();
+            let executor_path = executor_path.to_string();
             join_set.spawn(async move {
                 let started_at = crate::timeutil::now_rfc3339();
                 let outcome =
-                    run_agent_json(cli_path, &cli_cmd, review_path, job.prompt, &repo_path)
+                    run_agent_json(cli_path, &cli_cmd, executor_path, job.prompt, &repo_path)
                         .await
                         .map(|(mut parsed, raw_output)| {
                             if let Some(obj) = parsed.as_object_mut() {
@@ -2759,7 +2852,7 @@ pub(super) async fn run_cli_review_core_at(
         match run_agent_json(
             cli_path.clone(),
             cli_cmd,
-            review_path.to_string(),
+            executor_path.to_string(),
             coordinator_prompt.clone(),
             &repo_path,
         )
@@ -4648,6 +4741,53 @@ mod tests {
             review_executor_failure_detail(b"You've hit your individual spend limit\n", b"",),
             "You've hit your individual spend limit"
         );
+    }
+
+    #[test]
+    fn antigravity_pins_gemini_and_disables_mutating_tool_access() {
+        assert_eq!(review_executor_binary("antigravity"), "agy");
+        assert!(agent_cli_label("antigravity").is_err());
+        let args = review_executor_arguments("antigravity", "review");
+        assert_eq!(
+            &args[..5],
+            [
+                "--model",
+                "gemini-4-hydrogen-high",
+                "--sandbox",
+                "--disable-slash-commands",
+                "--settings"
+            ]
+        );
+        let settings: Value = serde_json::from_str(&args[5]).expect("settings");
+        assert_eq!(settings["allowNonWorkspaceAccess"], false);
+        assert_eq!(settings["toolPermission"], "request-review");
+        assert_eq!(
+            settings["permissions"]["deny"],
+            json!([
+                "write_file(*)",
+                "command(*)",
+                "unsandboxed(*)",
+                "mcp(*)",
+                "read_url(*)",
+                "execute_url(*)",
+                "download_url(*)"
+            ])
+        );
+        assert_eq!(&args[6..], ["--output-format", "json", "-p", "review"]);
+    }
+
+    #[test]
+    fn antigravity_rejects_failed_and_empty_provider_results() {
+        let findings = r#"{"findings":[],"summary":"Reviewed"}"#;
+        let envelope = json!({"status":"SUCCESS", "response":findings}).to_string();
+        assert_eq!(antigravity_response(&envelope).as_deref(), Ok(findings));
+        let failure = json!({"status":"ERROR", "error":"quota exhausted", "response":findings});
+        assert!(antigravity_response(&failure.to_string())
+            .unwrap_err()
+            .contains("quota exhausted"));
+        assert!(antigravity_response(r#"{"status":"SUCCESS","response":" "}"#).is_err());
+        assert!(antigravity_response(r#"{"response":"{}"}"#).is_err());
+        assert!(antigravity_response("garbled output").is_err());
     }
 
     #[test]

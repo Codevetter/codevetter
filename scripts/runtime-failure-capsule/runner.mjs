@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { access, lstat, readdir, realpath, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, lstat, mkdtemp, open, readdir, realpath, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -135,13 +137,19 @@ export async function runClosedAdapter({
       zeroEgress && ['node-test', 'node-script', 'vitest', 'playwright'].includes(adapter),
   });
   const ownedCommand = governedCommand(command, executionPlan);
-  const execution = await runOwnedProcess({
-    program: ownedCommand.program,
-    args: ownedCommand.args,
-    cwd: command.cwd,
-    environment,
-    timeoutMs: timeout,
-  });
+  const launch = (args) =>
+    runOwnedProcess({
+      program: ownedCommand.program,
+      args,
+      cwd: command.cwd,
+      environment,
+      timeoutMs: timeout,
+    });
+  const vitestJson =
+    adapter === 'vitest' && (vitestReporter ?? (profileDirectory ? 'verbose' : 'json')) === 'json';
+  const execution = vitestJson
+    ? await runVitestJson(launch, ownedCommand.args)
+    : await launch(ownedCommand.args);
   return {
     ...execution,
     coverageContext,
@@ -152,11 +160,48 @@ export async function runClosedAdapter({
     scope: { target: scope.relative, name: name ?? null },
     command: {
       executable_identity: command.executableIdentity,
-      arguments: command.publicArguments,
+      arguments: vitestJson
+        ? [...command.publicArguments, '--outputFile=<owned-temp>']
+        : command.publicArguments,
       working_directory: command.workingDirectory,
     },
     environmentValues: Object.values(environment),
   };
+}
+
+async function runVitestJson(launch, args) {
+  // Newer Vitest versions default to a report inside the repository.
+  const temporaryDirectory = await mkdtemp(join(tmpdir(), 'codevetter-vitest-'));
+  const reportPath = join(temporaryDirectory, 'output.json');
+  try {
+    const execution = await launch([...args, `--outputFile=${reportPath}`]);
+    if (execution.status !== 'exited') return execution;
+
+    const report = await open(
+      reportPath,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+    ).catch((error) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (!report) return execution;
+    try {
+      const metadata = await report.stat();
+      if (!metadata.isFile()) throw new Error('Vitest report is not a regular file');
+      const buffer = Buffer.alloc(LIMITS.outputBytes + 1);
+      const { bytesRead } = await report.read(buffer, 0, buffer.length, 0);
+      return {
+        ...execution,
+        stdout: buffer.subarray(0, Math.min(bytesRead, LIMITS.outputBytes)).toString('utf8'),
+        stdoutBytes: execution.stdoutBytes + metadata.size,
+        truncated: execution.truncated || bytesRead > LIMITS.outputBytes,
+      };
+    } finally {
+      await report.close();
+    }
+  } finally {
+    await rm(temporaryDirectory, { recursive: true, force: true });
+  }
 }
 
 export async function inspectGoProfile({ profileDirectory, profileName, kind }) {
