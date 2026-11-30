@@ -335,8 +335,8 @@ fn validate_candidate(candidate: &ScenarioCompilerCandidate) -> Result<(), Strin
         || candidate.dry_run.diagnostics.len() > MAX_ISSUES
         || candidate.unresolved_requirements.len() > MAX_ISSUES
         || candidate.provider_duration_ms > 300_000
-        || chrono::DateTime::parse_from_rfc3339(&candidate.created_at).is_err()
-        || chrono::DateTime::parse_from_rfc3339(&candidate.expires_at).is_err()
+        || crate::timeutil::parse_rfc3339(&candidate.created_at).is_err()
+        || crate::timeutil::parse_rfc3339(&candidate.expires_at).is_err()
         || !matches!(
             candidate.dry_run.status.as_str(),
             "not_run" | "passed" | "failed"

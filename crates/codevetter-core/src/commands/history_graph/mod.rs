@@ -15,7 +15,6 @@ use crate::commands::structural_graph::types::{
     STRUCTURAL_GRAPH_SCHEMA_VERSION,
 };
 use crate::DbState;
-use chrono::Utc;
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};

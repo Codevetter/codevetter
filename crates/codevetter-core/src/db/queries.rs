@@ -665,7 +665,7 @@ pub fn insert_session_adapter_run(
     input: &SessionAdapterRunInput,
 ) -> Result<SessionAdapterRunRow, rusqlite::Error> {
     let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     let source_roots_json =
         serde_json::to_string(&input.source_roots).unwrap_or_else(|_| "[]".to_string());
     let sample_source_paths_json =
@@ -833,7 +833,7 @@ fn insert_archive_rows(
     if messages.is_empty() {
         return Ok(());
     }
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     // Wrap the bulk insert in one transaction so a partial failure can't leave
     // the base table and its FTS mirror out of sync, and so SQLite commits the
     // whole batch once instead of fsync-ing per row. `unchecked_transaction`
@@ -1840,7 +1840,7 @@ pub fn record_codex_usage_repair(
             status,
             accepted_events,
             excluded_events,
-            chrono::Utc::now().to_rfc3339(),
+            crate::timeutil::now_rfc3339(),
             detail,
         ],
     )?;
@@ -2150,7 +2150,7 @@ pub fn create_local_review(
     input: &LocalReviewInput,
 ) -> Result<String, rusqlite::Error> {
     let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     conn.execute(
         "INSERT INTO local_reviews (
             id, review_type, source_label, repo_path, repo_full_name,
@@ -2269,7 +2269,7 @@ pub fn insert_review_procedure_event(
     input: &ReviewProcedureEventInput,
 ) -> Result<ReviewProcedureEventRow, rusqlite::Error> {
     let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     conn.execute(
         "INSERT INTO review_procedure_events (
             id, review_id, step_id, status, source, summary,
@@ -2333,7 +2333,7 @@ pub fn insert_synthetic_qa_run(
     input: &SyntheticQaRunInput,
 ) -> Result<SyntheticQaRunRow, rusqlite::Error> {
     let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     let artifacts_json =
         serde_json::to_string(&input.artifacts).unwrap_or_else(|_| "[]".to_string());
     conn.execute(
@@ -2626,7 +2626,7 @@ pub fn get_local_review_with_findings(
 
 pub fn log_activity(conn: &Connection, entry: &ActivityInput) -> Result<(), rusqlite::Error> {
     let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     conn.execute(
         "INSERT INTO activity_log (id, agent_id, event_type, summary, metadata, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -2832,9 +2832,8 @@ pub struct AgentUsageRow {
 }
 
 pub fn get_agent_usage_breakdown(conn: &Connection) -> Result<Vec<AgentUsageRow>, rusqlite::Error> {
-    use chrono::{Datelike, Duration, Local};
-    let today = Local::now().date_naive();
-    let monday = today - Duration::days(today.weekday().num_days_from_monday() as i64);
+    let today = crate::timeutil::local_date();
+    let monday = today - jiff::Span::new().days(today.weekday().to_monday_zero_offset() as i64);
     let week_start = crate::timeutil::local_day_start_utc(monday);
 
     // MAX(x, 0) guards the rare case where cache tokens exceed recorded input.
@@ -2873,16 +2872,13 @@ pub fn get_agent_usage_breakdown(conn: &Connection) -> Result<Vec<AgentUsageRow>
 }
 
 pub fn get_token_usage_stats(conn: &Connection) -> Result<TokenUsageStats, rusqlite::Error> {
-    use chrono::{Datelike, Duration, Local, NaiveDate};
+    let today = crate::timeutil::local_date();
 
-    let now_local = Local::now();
-    let today = now_local.date_naive();
+    let monday = today - jiff::Span::new().days(today.weekday().to_monday_zero_offset() as i64);
+    let month_start = jiff::civil::Date::new(today.year(), today.month(), 1).unwrap();
+    let year_start = jiff::civil::Date::new(today.year(), 1, 1).unwrap();
 
-    let monday = today - Duration::days(today.weekday().num_days_from_monday() as i64);
-    let month_start = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap();
-    let year_start = NaiveDate::from_ymd_opt(today.year(), 1, 1).unwrap();
-
-    let year_str = year_start.format("%Y-%m-%d").to_string();
+    let year_str = year_start.strftime("%Y-%m-%d").to_string();
 
     // Token accounting strategy:
     //
@@ -2955,9 +2951,9 @@ pub fn get_token_usage_stats(conn: &Connection) -> Result<TokenUsageStats, rusql
         })?
         .collect::<Result<_, _>>()?;
 
-    let today_str = today.format("%Y-%m-%d").to_string();
-    let monday_str = monday.format("%Y-%m-%d").to_string();
-    let month_str = month_start.format("%Y-%m-%d").to_string();
+    let today_str = today.strftime("%Y-%m-%d").to_string();
+    let monday_str = monday.strftime("%Y-%m-%d").to_string();
+    let month_str = month_start.strftime("%Y-%m-%d").to_string();
 
     // Sum a tuple field (rounded to int) over days >= `since`.
     let sum_since = |since: &str, pick: fn(&(f64, f64, f64, f64)) -> f64| -> i64 {
@@ -2992,8 +2988,8 @@ pub fn get_token_usage_stats(conn: &Connection) -> Result<TokenUsageStats, rusql
     // Daily series: last 30 days from the day_map (zero-filled).
     let mut daily_series = Vec::with_capacity(30);
     for i in 0..30 {
-        let d = (today - Duration::days(29 - i))
-            .format("%Y-%m-%d")
+        let d = (today - jiff::Span::new().days(29 - i))
+            .strftime("%Y-%m-%d")
             .to_string();
         let (tokens, generated, cache, cost) = day_map
             .get(&d)
@@ -3016,8 +3012,8 @@ pub fn get_token_usage_stats(conn: &Connection) -> Result<TokenUsageStats, rusql
     }
 
     // Weekly series: last 12 ISO weeks (Monday-starting), zero-filled.
-    let twelve_weeks_start = monday - Duration::weeks(11);
-    let twelve_str = twelve_weeks_start.format("%Y-%m-%d").to_string();
+    let twelve_weeks_start = monday - jiff::Span::new().weeks(11);
+    let twelve_str = twelve_weeks_start.strftime("%Y-%m-%d").to_string();
     let day_rows: Vec<(String, f64, f64, f64, f64)> = day_map
         .iter()
         .filter(|(day, _)| day.as_str() >= twelve_str.as_str())
@@ -3026,10 +3022,10 @@ pub fn get_token_usage_stats(conn: &Connection) -> Result<TokenUsageStats, rusql
 
     let mut weekly_series = Vec::with_capacity(12);
     for i in 0..12 {
-        let ws = monday - Duration::weeks(11 - i);
-        let we = ws + Duration::days(7);
-        let ws_s = ws.format("%Y-%m-%d").to_string();
-        let we_s = we.format("%Y-%m-%d").to_string();
+        let ws = monday - jiff::Span::new().weeks(11 - i);
+        let we = ws + jiff::Span::new().days(7);
+        let ws_s = ws.strftime("%Y-%m-%d").to_string();
+        let we_s = we.strftime("%Y-%m-%d").to_string();
         let in_week = |d: &str| d >= ws_s.as_str() && d < we_s.as_str();
         let tokens = day_rows
             .iter()
@@ -3103,9 +3099,8 @@ pub fn get_agent_usage_by_day(
     conn: &Connection,
     days: i64,
 ) -> Result<Vec<AgentDayUsage>, rusqlite::Error> {
-    use chrono::{Duration, Local};
-    let since = (Local::now().date_naive() - Duration::days(days.max(1) - 1))
-        .format("%Y-%m-%d")
+    let since = (crate::timeutil::local_date() - jiff::Span::new().days(days.max(1) - 1))
+        .strftime("%Y-%m-%d")
         .to_string();
     get_agent_usage_by_day_since(conn, &since)
 }
@@ -3524,7 +3519,7 @@ pub fn insert_agent_talk(
     input: &AgentTalkInput,
 ) -> Result<String, rusqlite::Error> {
     let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     conn.execute(
         "INSERT INTO agent_talks (
             id, agent_process_id, review_id, agent_type, project_path, role,
@@ -4301,9 +4296,9 @@ mod tests {
             .expect("session");
         };
 
-        let today = chrono::Local::now().date_naive();
-        let today_str = today.format("%Y-%m-%d").to_string();
-        let now = chrono::Utc::now().to_rfc3339();
+        let today = crate::timeutil::local_date();
+        let today_str = today.strftime("%Y-%m-%d").to_string();
+        let now = crate::timeutil::now_rfc3339();
         insert_session("current", &now, 10_000, 900, 7_000, 0, 2.50);
         insert_session("old", "2020-01-01T00:00:00Z", 1_000, 700, 300, 200, 1.25);
         conn.execute(
