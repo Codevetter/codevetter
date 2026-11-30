@@ -770,7 +770,7 @@ fn default_browser_goal() -> String {
         .to_string()
 }
 
-fn inference_working_directory(repository: &Path) -> Result<tempfile::TempDir, String> {
+pub(super) fn inference_working_directory(repository: &Path) -> Result<tempfile::TempDir, String> {
     let root = std::env::temp_dir()
         .canonicalize()
         .map_err(|error| format!("Inference directory: {error}"))?;

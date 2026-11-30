@@ -472,6 +472,21 @@ pub trait StructuralGraphEngine: Send + Sync {
     ) -> Result<StructuralGraphSnapshot, StructuralGraphError>;
 }
 
+pub(crate) fn present_snapshot_id(
+    repository: &str,
+    head: Option<&str>,
+    engine_version: &str,
+    cursor: &str,
+) -> String {
+    stable_graph_id(
+        "snapshot",
+        &format!(
+            "{repository}\0{}\0{engine_version}\0{cursor}",
+            head.unwrap_or("working-tree")
+        ),
+    )
+}
+
 pub fn stable_graph_id(kind: &str, identity: &str) -> String {
     // FNV-1a is deliberately implemented here instead of DefaultHasher, whose
     // output is not a stable persistence contract across Rust releases.

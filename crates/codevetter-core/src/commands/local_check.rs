@@ -19,7 +19,7 @@ use super::evidence_scope::{
     resolve_with_source, EvidenceScopeCandidate, EvidenceScopeConsumer, EvidenceScopeInput,
     EvidenceScopeKind, EvidenceScopePlan,
 };
-use super::review::run_cli_review_core;
+use super::review::{run_cli_review_core_at, DetachedReviewSource};
 use super::spec_coverage::{
     compose_spec_coverage, load_spec_packet, validate_selected_requirements, SpecCoverageReceipt,
     SpecEvidenceReference, SpecExecutionOutcome,
@@ -254,6 +254,26 @@ where
     if !input.skip_performance {
         on_progress(progress_for_stage("performance", &performance));
     }
+    let approved = require_checked_out_head(&repo_path, &source.head_sha)
+        .and_then(|()| canonical_clean_repository(&repo_path).map(|_| ()));
+    let (correctness, performance) = if let Err(error) = &approved {
+        let drifted = |stage: LocalCheckStage| {
+            if stage.status == LocalCheckStatus::Skipped {
+                return stage;
+            }
+            let target = stage.target;
+            LocalCheckStage {
+                status: LocalCheckStatus::NoConfidence,
+                duration_ms: stage.duration_ms,
+                target,
+                evidence: json!({}),
+                limitations: vec![format!("Live checkout changed while checks ran: {error}")],
+            }
+        };
+        (drifted(correctness), drifted(performance))
+    } else {
+        (correctness, performance)
+    };
     let review_runtime_context = vec![
         runtime_stage_review_context("correctness", &correctness),
         runtime_stage_review_context("performance", &performance),
@@ -262,20 +282,23 @@ where
         stage: "review",
         state: "running",
     });
-    let review = if let Err(error) = require_checked_out_head(&repo_path, &source.head_sha) {
-        no_confidence_stage(Instant::now(), None, error)
-    } else {
-        run_review_stage(
-            db,
-            &repo_text,
-            &diff_range,
-            &review_task,
-            &input.review_agent,
-            review_runtime_context,
-            |stage, state| on_progress(LocalCheckProgress { stage, state }),
-        )
-        .await
-    };
+    let review =
+        match approved.and_then(|()| DetachedReviewSource::create(&repo_path, &source.head_sha)) {
+            Ok(checkout) => {
+                run_review_stage(
+                    db,
+                    &repo_text,
+                    &diff_range,
+                    &review_task,
+                    &input.review_agent,
+                    runtime_context_for_pinned_source(review_runtime_context),
+                    &checkout,
+                    |stage, state| on_progress(LocalCheckProgress { stage, state }),
+                )
+                .await
+            }
+            Err(error) => no_confidence_stage(Instant::now(), None, error),
+        };
     on_progress(progress_for_stage("review", &review));
     let optimization = if input.skip_performance {
         skipped_performance_stage()
@@ -905,6 +928,7 @@ async fn run_review_stage<F>(
     task: &str,
     agent: &str,
     runtime_context: Vec<Value>,
+    checkout: &DetachedReviewSource,
     on_cross_progress: F,
 ) -> LocalCheckStage
 where
@@ -918,12 +942,13 @@ where
             diff_range,
             task,
             runtime_context,
+            checkout,
             started,
             on_cross_progress,
         )
         .await;
     }
-    match run_cli_review_core(
+    match run_cli_review_core_at(
         db,
         repo_path.to_string(),
         diff_range.to_string(),
@@ -932,6 +957,7 @@ where
         Some(agent.to_string()),
         Some(runtime_context),
         None,
+        Some(checkout),
     )
     .await
     {
@@ -946,6 +972,7 @@ async fn run_cross_review_stage<F>(
     diff_range: &str,
     task: &str,
     runtime_context: Vec<Value>,
+    checkout: &DetachedReviewSource,
     started: Instant,
     mut on_progress: F,
 ) -> LocalCheckStage
@@ -980,7 +1007,7 @@ where
         }
     };
     let run_pass = |agent: &str, db: DbState, context: Vec<Value>| {
-        run_cli_review_core(
+        run_cli_review_core_at(
             db,
             repo_path.to_string(),
             diff_range.to_string(),
@@ -989,6 +1016,7 @@ where
             Some(agent.to_string()),
             Some(context),
             None,
+            Some(checkout),
         )
     };
     on_progress("review_claude", "running");
@@ -1142,6 +1170,16 @@ fn runtime_stage_review_context(kind: &str, stage: &LocalCheckStage) -> Value {
         "notes": notes,
         "artifacts": [],
     })
+}
+
+fn runtime_context_for_pinned_source(mut context: Vec<Value>) -> Vec<Value> {
+    for stage in &mut context {
+        // Package tools still execute in the primary checkout. Share verdict
+        // metadata with reviewers, but do not forward live output as source.
+        stage["notes"] =
+            json!("Runtime ran in the primary checkout. Raw evidence is retained in the receipt.");
+    }
+    context
 }
 
 async fn discover_plan(

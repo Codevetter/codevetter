@@ -199,7 +199,15 @@ pub fn plan_units_with_context(
     agent: &str,
     context: &str,
 ) -> Result<Vec<ReviewUnit>, String> {
-    let root = Path::new(&target.repository_root);
+    plan_units_from_checkout(target, agent, context, Path::new(&target.repository_root))
+}
+
+pub(super) fn plan_units_from_checkout(
+    target: &ResolvedReviewTarget,
+    agent: &str,
+    context: &str,
+    root: &Path,
+) -> Result<Vec<ReviewUnit>, String> {
     let statuses = changed_file_statuses(root, &target.requested_range)?;
     let scope_identity = digest(
         format!(
