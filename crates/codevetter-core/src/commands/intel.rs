@@ -769,15 +769,17 @@ fn daily_series_90d<'a>(classified: &[ClassifiedRef<'a>], now_ts: i64) -> Vec<Da
         }
     }
     // Zero-fill the 90-day window.
-    use chrono::{Duration, TimeZone, Utc};
-    let now_day = match Utc.timestamp_opt(now_ts, 0).single() {
-        Some(dt) => dt.date_naive(),
+    let now_day = match jiff::Timestamp::from_second(now_ts)
+        .ok()
+        .map(|ts| jiff::tz::TimeZone::UTC.to_datetime(ts))
+    {
+        Some(dt) => dt.date(),
         None => return Vec::new(),
     };
     let mut out: Vec<DailyAttribution> = Vec::with_capacity(90);
     for i in 0..90 {
-        let day = (now_day - Duration::days(89 - i))
-            .format("%Y-%m-%d")
+        let day = (now_day - jiff::Span::new().days(89 - i))
+            .strftime("%Y-%m-%d")
             .to_string();
         let (ai, human) = by_day.get(&day).copied().unwrap_or((0, 0));
         out.push(DailyAttribution {
@@ -790,12 +792,14 @@ fn daily_series_90d<'a>(classified: &[ClassifiedRef<'a>], now_ts: i64) -> Vec<Da
 }
 
 fn unix_to_day_and_weekday(ts: i64) -> (String, usize) {
-    use chrono::{Datelike, TimeZone, Utc};
-    match Utc.timestamp_opt(ts, 0).single() {
+    match jiff::Timestamp::from_second(ts)
+        .ok()
+        .map(|ts| jiff::tz::TimeZone::UTC.to_datetime(ts))
+    {
         Some(dt) => {
-            let day = dt.format("%Y-%m-%d").to_string();
+            let day = dt.strftime("%Y-%m-%d").to_string();
             // Mon=0 .. Sun=6 to match how we display the histogram.
-            let wd = dt.weekday().num_days_from_monday() as usize;
+            let wd = dt.weekday().to_monday_zero_offset() as usize;
             (day, wd)
         }
         None => ("unknown".to_string(), 0),
@@ -809,7 +813,7 @@ fn max_ts(commits: &[ParsedCommit]) -> i64 {
         .max()
         .unwrap_or_else(|| {
             // Empty repo: fall back to now so the empty windows return cleanly.
-            chrono::Utc::now().timestamp()
+            jiff::Timestamp::now().as_second()
         })
 }
 
@@ -818,11 +822,13 @@ fn max_ts(commits: &[ParsedCommit]) -> i64 {
 /// 7×24 histogram of commits by (weekday, hour-of-day). Row 0 = Monday,
 /// col 0 = 00:00 UTC. All-time, anchored on the commit timestamp's UTC hour.
 fn hour_of_week_histogram(commits: &[ParsedCommit]) -> Vec<Vec<u64>> {
-    use chrono::{Datelike, TimeZone, Timelike, Utc};
     let mut grid: Vec<Vec<u64>> = vec![vec![0u64; 24]; 7];
     for c in commits {
-        if let Some(dt) = Utc.timestamp_opt(c.timestamp, 0).single() {
-            let wd = dt.weekday().num_days_from_monday() as usize;
+        if let Some(dt) = jiff::Timestamp::from_second(c.timestamp)
+            .ok()
+            .map(|ts| jiff::tz::TimeZone::UTC.to_datetime(ts))
+        {
+            let wd = dt.weekday().to_monday_zero_offset() as usize;
             let h = dt.hour() as usize;
             if wd < 7 && h < 24 {
                 grid[wd][h] += 1;
@@ -838,31 +844,35 @@ fn weekly_velocity_12w<'a>(
     classified: &[ClassifiedRef<'a>],
     now_ts: i64,
 ) -> Vec<WeeklyVelocityBucket> {
-    use chrono::{Datelike, Duration, NaiveDate, TimeZone, Utc};
-
-    let now_day = match Utc.timestamp_opt(now_ts, 0).single() {
-        Some(dt) => dt.date_naive(),
+    let now_day = match jiff::Timestamp::from_second(now_ts)
+        .ok()
+        .map(|ts| jiff::tz::TimeZone::UTC.to_datetime(ts))
+    {
+        Some(dt) => dt.date(),
         None => return Vec::new(),
     };
 
     // Anchor on the Monday of the week that contains the newest commit so
     // labels read naturally.
-    let dow = now_day.weekday().num_days_from_monday() as i64;
-    let current_monday = now_day - Duration::days(dow);
-    let earliest_monday = current_monday - Duration::weeks(11);
+    let dow = now_day.weekday().to_monday_zero_offset() as i64;
+    let current_monday = now_day - jiff::Span::new().days(dow);
+    let earliest_monday = current_monday - jiff::Span::new().weeks(11);
 
     // Bucket the classified commits into weeks.
-    let mut by_week: BTreeMap<NaiveDate, (u64, u64, u64, u64, u64)> = BTreeMap::new();
+    let mut by_week: BTreeMap<jiff::civil::Date, (u64, u64, u64, u64, u64)> = BTreeMap::new();
     for c in classified {
-        let Some(dt) = Utc.timestamp_opt(c.commit.timestamp, 0).single() else {
+        let Some(dt) = jiff::Timestamp::from_second(c.commit.timestamp)
+            .ok()
+            .map(|ts| jiff::tz::TimeZone::UTC.to_datetime(ts))
+        else {
             continue;
         };
-        let d = dt.date_naive();
+        let d = dt.date();
         if d < earliest_monday {
             continue;
         }
-        let dow_c = d.weekday().num_days_from_monday() as i64;
-        let monday = d - Duration::days(dow_c);
+        let dow_c = d.weekday().to_monday_zero_offset() as i64;
+        let monday = d - jiff::Span::new().days(dow_c);
         let entry = by_week.entry(monday).or_insert((0, 0, 0, 0, 0));
         entry.0 += 1; // total
         if c.tool == TOOL_AUTOMATION {
@@ -878,11 +888,11 @@ fn weekly_velocity_12w<'a>(
 
     let mut out: Vec<WeeklyVelocityBucket> = Vec::with_capacity(12);
     for i in 0..12 {
-        let monday = earliest_monday + Duration::weeks(i);
+        let monday = earliest_monday + jiff::Span::new().weeks(i);
         let key = monday;
         let (total, ai, human, add, del) = by_week.get(&key).copied().unwrap_or((0, 0, 0, 0, 0));
         out.push(WeeklyVelocityBucket {
-            week_start: monday.format("%Y-%m-%d").to_string(),
+            week_start: monday.strftime("%Y-%m-%d").to_string(),
             total_commits: total,
             ai_commits: ai,
             human_commits: human,
@@ -1509,7 +1519,7 @@ mod tests {
     #[test]
     fn summarize_produces_four_windows_and_authors() {
         // Three commits all on the same recent timestamp.
-        let ts = chrono::Utc::now().timestamp() - 86_400; // yesterday
+        let ts = jiff::Timestamp::now().as_second() - 86_400; // yesterday
         let raw = [
             mk_record("a", "Alice", "alice@x", ts, "human\n", &[(10, 0, "f1")]),
             mk_record(
@@ -1678,18 +1688,12 @@ Co-Authored-By: Claude <noreply@anthropic.com>
     fn hour_of_week_histogram_counts_commits() {
         // Two commits on the same Monday at 09:00 and one on Tuesday 14:00 UTC.
         // 2026-01-05 was a Monday.
-        let monday_9am = chrono::NaiveDate::from_ymd_opt(2026, 1, 5)
+        let monday_9am = crate::timeutil::parse_rfc3339("2026-01-05T09:00:00Z")
             .unwrap()
-            .and_hms_opt(9, 0, 0)
+            .as_second();
+        let tuesday_2pm = crate::timeutil::parse_rfc3339("2026-01-06T14:00:00Z")
             .unwrap()
-            .and_utc()
-            .timestamp();
-        let tuesday_2pm = chrono::NaiveDate::from_ymd_opt(2026, 1, 6)
-            .unwrap()
-            .and_hms_opt(14, 0, 0)
-            .unwrap()
-            .and_utc()
-            .timestamp();
+            .as_second();
         let commits = vec![
             ParsedCommit {
                 sha: "a".into(),
@@ -1735,7 +1739,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>
     #[test]
     fn weekly_velocity_12w_returns_12_zero_filled() {
         // Empty classified list → 12 buckets of zeros.
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let v = weekly_velocity_12w(&[], now);
         assert_eq!(v.len(), 12);
         assert!(v.iter().all(|b| b.total_commits == 0));
@@ -1748,7 +1752,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>
                 "s1",
                 "Alice",
                 "alice@x",
-                chrono::Utc::now().timestamp() - 86_400,
+                jiff::Timestamp::now().as_second() - 86_400,
                 "feat\n",
                 &[(20, 5, "src/lib.rs"), (10, 0, "src/main.rs")],
             ),
@@ -1756,7 +1760,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>
                 "s2",
                 "Bob",
                 "bob@x",
-                chrono::Utc::now().timestamp() - 86_400,
+                jiff::Timestamp::now().as_second() - 86_400,
                 "feat\n",
                 &[(5, 1, "apps/desktop/src/foo.tsx")],
             ),
@@ -1764,7 +1768,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>
                 "s3",
                 "Alice",
                 "alice@x",
-                chrono::Utc::now().timestamp() - 86_400,
+                jiff::Timestamp::now().as_second() - 86_400,
                 "docs\n",
                 &[(2, 0, "README.md")],
             ),
@@ -1806,7 +1810,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>
 
     #[test]
     fn windows_include_size_and_revert_stats() {
-        let ts = chrono::Utc::now().timestamp() - 86_400;
+        let ts = jiff::Timestamp::now().as_second() - 86_400;
         let raw = [
             mk_record("h1", "Alice", "a@x", ts, "feat: thing\n", &[(50, 10, "f1")]),
             mk_record(

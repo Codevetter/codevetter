@@ -70,7 +70,7 @@ fn run_cleanup(
                 ArchaeologyCleanupMode::DryRun
             },
             retain_superseded: input.retain_superseded,
-            now: &chrono::Utc::now().to_rfc3339(),
+            now: &crate::timeutil::now_rfc3339(),
         },
     )
     .map_err(|_| "Archaeology cleanup is unavailable".to_string())?;

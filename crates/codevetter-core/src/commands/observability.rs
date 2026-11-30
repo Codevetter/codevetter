@@ -379,7 +379,7 @@ pub fn agent_observability_from_connection(
 
     // ── Reviews (status, duration from started_at→completed_at).
     let cutoff = crate::timeutil::local_day_start_utc(
-        chrono::Local::now().date_naive() - chrono::Duration::days(window as i64),
+        crate::timeutil::local_date() - jiff::Span::new().days(window as i64),
     );
 
     let review_rows = conn
@@ -676,10 +676,9 @@ fn rate_pct(part: i64, whole: i64) -> f64 {
 }
 
 fn duration_seconds(start_rfc3339: &str, end_rfc3339: &str) -> Option<f64> {
-    use chrono::DateTime;
-    let a = DateTime::parse_from_rfc3339(start_rfc3339).ok()?;
-    let b = DateTime::parse_from_rfc3339(end_rfc3339).ok()?;
-    let secs = (b - a).num_seconds() as f64;
+    let a = crate::timeutil::parse_rfc3339(start_rfc3339).ok()?;
+    let b = crate::timeutil::parse_rfc3339(end_rfc3339).ok()?;
+    let secs = b.duration_since(a).as_secs() as f64;
     if secs < 0.0 {
         None
     } else {

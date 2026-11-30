@@ -1,5 +1,4 @@
 use crate::db::queries;
-use chrono::Utc;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -338,7 +337,7 @@ fn build_receipt(
         .collect();
     Ok(RubricSettingsReceipt {
         schema_version: RUBRIC_SETTINGS_SCHEMA_VERSION.to_string(),
-        generated_at: Utc::now().to_rfc3339(),
+        generated_at: crate::timeutil::now_rfc3339(),
         operation,
         active_pack_id: config.active_pack_id,
         custom_rules: config.custom_rules,

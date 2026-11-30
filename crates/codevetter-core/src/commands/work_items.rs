@@ -193,7 +193,7 @@ fn create_work_item_in_connection(
     let title = required_text(&input.title, "title")?;
     let provider = normalize_provider(input.preferred_provider.as_deref())?;
     let id = Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     conn.execute(
         "INSERT INTO agent_tasks (
             id, title, description, acceptance_criteria, project_path,
@@ -251,7 +251,7 @@ fn update_work_item_in_connection(
             (None, None) => false,
             _ => true,
         };
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     let changed = conn.execute(
         "UPDATE agent_tasks SET
             title = COALESCE(?2, title),
@@ -324,7 +324,7 @@ fn transition_work_item_in_connection(
     } else {
         None
     };
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     conn.execute(
         "UPDATE agent_tasks
          SET status = ?2, completion_disposition = ?3, updated_at = ?4
@@ -382,7 +382,7 @@ fn attach_work_item_session_in_connection(
             ));
         }
     }
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     let changed = conn.execute(
         "UPDATE agent_tasks SET
             preferred_provider = ?2,

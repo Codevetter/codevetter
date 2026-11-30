@@ -5,7 +5,6 @@ use super::types::{
     StructuralGraphEngineInfo, StructuralGraphFileRecord, StructuralGraphNode,
     StructuralGraphSnapshot, STRUCTURAL_GRAPH_SCHEMA_VERSION,
 };
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -219,7 +218,7 @@ pub fn import_node_link_json(
             id: snapshot_id,
             repo_path: repo_path.to_string(),
             repo_head: None,
-            created_at: Utc::now().to_rfc3339(),
+            created_at: crate::timeutil::now_rfc3339(),
             engine: StructuralGraphEngineInfo {
                 id: "node_link-json-import".to_string(),
                 version: "node-link".to_string(),
@@ -271,7 +270,7 @@ pub fn export_json(snapshot: &StructuralGraphSnapshot) -> Result<String, String>
     serde_json::to_string(&Export {
         format: "codevetter-structural-graph",
         schema_version: STRUCTURAL_GRAPH_SCHEMA_VERSION,
-        exported_at: Utc::now().to_rfc3339(),
+        exported_at: crate::timeutil::now_rfc3339(),
         snapshot,
     })
     .map_err(|error| format!("Could not export structural graph JSON: {error}"))

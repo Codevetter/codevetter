@@ -230,8 +230,9 @@ async fn run_business_rule_synthesis_core(
 
     let reservation = {
         let connection = lock_database(&connection)?;
-        let current = chrono::Utc::now();
-        let stale_before = current - chrono::Duration::seconds(RESERVATION_STALE_AFTER_SECONDS);
+        let current = jiff::Timestamp::now();
+        let stale_before =
+            current - jiff::SignedDuration::from_secs(RESERVATION_STALE_AFTER_SECONDS);
         reserve_synthesis_cache(
             &connection,
             &input.job_id,
@@ -239,8 +240,8 @@ async fn run_business_rule_synthesis_core(
             &plan,
             &permit,
             selection.execution.max_attempts,
-            &current.to_rfc3339(),
-            &stale_before.to_rfc3339(),
+            &crate::timeutil::format_rfc3339_utc(current),
+            &crate::timeutil::format_rfc3339_utc(stale_before),
         )
         .map_err(|_| ERROR_CACHE.to_string())?
     };
@@ -714,7 +715,7 @@ fn lock_database(
 }
 
 fn now() -> String {
-    chrono::Utc::now().to_rfc3339()
+    crate::timeutil::now_rfc3339()
 }
 
 #[derive(Deserialize)]
@@ -1393,7 +1394,7 @@ mod tests {
             ArchaeologySynthesisLimits::default(),
         )
         .unwrap();
-        let current = chrono::Utc::now();
+        let current = jiff::Timestamp::now();
         {
             let connection = connection.lock().unwrap();
             let permit = match check_synthesis_eligibility(&connection, &request).unwrap() {
@@ -1408,8 +1409,10 @@ mod tests {
                     &plan,
                     &permit,
                     selection.execution.max_attempts,
-                    &current.to_rfc3339(),
-                    &(current - chrono::Duration::seconds(120)).to_rfc3339(),
+                    &crate::timeutil::format_rfc3339_utc(current),
+                    &crate::timeutil::format_rfc3339_utc(
+                        current - jiff::SignedDuration::from_secs(120)
+                    ),
                 )
                 .unwrap(),
                 ArchaeologyCacheReservation::Acquired { next_ordinal: 1 }

@@ -497,7 +497,7 @@ fn parse_history_facts(
             validate_full_sha(parent, Some(sha.len()))?;
         }
         let committed_at = utf8(header[2], "commit time")?.to_string();
-        if chrono::DateTime::parse_from_rfc3339(&committed_at).is_err() {
+        if crate::timeutil::parse_rfc3339(&committed_at).is_err() {
             return Err("Batched history output contains an invalid commit time".to_string());
         }
         let primary_name = utf8(header[3], "primary author name")?;

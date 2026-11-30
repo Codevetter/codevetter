@@ -1,5 +1,5 @@
 use crate::{db::queries, DbState};
-use chrono::{DateTime, Utc};
+
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -277,11 +277,10 @@ fn history_recency_score(date: Option<&str>, fallback_index: usize) -> i64 {
     let Some(date) = date else {
         return fallback;
     };
-    let Ok(parsed) = DateTime::parse_from_rfc3339(date).map(|value| value.with_timezone(&Utc))
-    else {
+    let Ok(parsed) = crate::timeutil::parse_rfc3339(date) else {
         return fallback;
     };
-    let age_days = Utc::now().signed_duration_since(parsed).num_days().max(0);
+    let age_days = (jiff::Timestamp::now().duration_since(parsed).as_secs() / 86_400).max(0);
     match age_days {
         0..=1 => 25,
         2..=7 => 20,

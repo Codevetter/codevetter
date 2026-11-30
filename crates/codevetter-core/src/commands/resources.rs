@@ -163,7 +163,7 @@ pub async fn get_resource_snapshot(
             children,
         };
 
-        (snapshot, chrono::Utc::now().to_rfc3339())
+        (snapshot, crate::timeutil::now_rfc3339())
     };
 
     // ── macOS-only: GPU + network (best-effort, off the hot path) ─

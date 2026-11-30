@@ -418,7 +418,7 @@ pub fn new_manifest(
         qualification_diagnostics: Vec::new(),
         stale: false,
         cancelled: false,
-        created_at: chrono::Utc::now().to_rfc3339(),
+        created_at: crate::timeutil::now_rfc3339(),
         completed_at: None,
     }
 }
@@ -507,7 +507,7 @@ pub fn persist_unit_checkpoint(
             manifest.run_id,
             unit.id,
             checkpoint.to_string(),
-            chrono::Utc::now().to_rfc3339(),
+            crate::timeutil::now_rfc3339(),
         ],
     )
     .map_err(|error| error.to_string())?;
@@ -525,7 +525,7 @@ pub fn record_attempt(
     started_at: &str,
     terminal_coverage: Option<(&str, &str)>,
 ) -> Result<(), String> {
-    let completed_at = chrono::Utc::now().to_rfc3339();
+    let completed_at = crate::timeutil::now_rfc3339();
     let tx = conn
         .unchecked_transaction()
         .map_err(|error| error.to_string())?;
@@ -606,7 +606,7 @@ pub fn persist_manifest(
     status: &str,
 ) -> Result<(), String> {
     let manifest_json = serde_json::to_string(manifest).map_err(|error| error.to_string())?;
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     let tx = conn
         .unchecked_transaction()
         .map_err(|error| error.to_string())?;
@@ -688,16 +688,20 @@ pub fn persist_manifest(
 }
 
 pub fn claim_manifest(conn: &Connection, manifest: &ReviewManifest) -> Result<(), String> {
-    let now = chrono::Utc::now();
-    let stale_before = (now - chrono::Duration::minutes(30)).to_rfc3339();
+    let now = jiff::Timestamp::now();
+    let stale_before =
+        crate::timeutil::format_rfc3339_utc(now - jiff::SignedDuration::from_mins(30));
     conn.execute(
         "UPDATE deterministic_review_runs
          SET status='abandoned', updated_at=?1
          WHERE status IN ('planning','running') AND updated_at < ?2",
-        params![chrono::Utc::now().to_rfc3339(), stale_before],
+        params![crate::timeutil::now_rfc3339(), stale_before],
     )
     .map_err(|error| error.to_string())?;
-    cleanup_unlinked_terminal_manifests(conn, &(now - chrono::Duration::days(30)).to_rfc3339())?;
+    cleanup_unlinked_terminal_manifests(
+        conn,
+        &crate::timeutil::format_rfc3339_utc(now - jiff::SignedDuration::from_hours(30 * 24)),
+    )?;
     persist_manifest(conn, manifest, "planning").map_err(|error| {
         if error.contains("UNIQUE constraint failed") {
             "An identical deterministic review is already running".to_string()

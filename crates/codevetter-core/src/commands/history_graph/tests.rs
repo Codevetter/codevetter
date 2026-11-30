@@ -1941,7 +1941,7 @@ fn bench_history_backfill_incremental_and_as_of_real_repo() {
     }
     release_history_allocator_pressure();
     let tag_fingerprint = release_tag_fingerprint(&tag_records);
-    let published_at = chrono::Utc::now().to_rfc3339();
+    let published_at = crate::timeutil::now_rfc3339();
     {
         let publication = connection
             .unchecked_transaction()

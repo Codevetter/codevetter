@@ -355,7 +355,7 @@ async fn execute_pr_headless(db: &DbState, watcher: &TrexWatcher, pr: OpenPr) ->
         status_state,
         status_error,
         duration_ms,
-        ran_at: chrono::Utc::now().to_rfc3339(),
+        ran_at: crate::timeutil::now_rfc3339(),
     }
 }
 
@@ -638,7 +638,7 @@ async fn tick_once(
                     status_state: state,
                     status_error: status_err,
                     duration_ms,
-                    ran_at: chrono::Utc::now().to_rfc3339(),
+                    ran_at: crate::timeutil::now_rfc3339(),
                 },
             );
 

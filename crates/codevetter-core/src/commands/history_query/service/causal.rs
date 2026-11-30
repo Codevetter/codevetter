@@ -430,13 +430,13 @@ pub(super) fn event_time(event: &HistoryCausalEvent) -> &str {
 }
 
 pub(super) fn within_minutes(left: &str, right: &str, minutes: i64) -> bool {
-    let Ok(left) = chrono::DateTime::parse_from_rfc3339(left) else {
+    let Ok(left) = crate::timeutil::parse_rfc3339(left) else {
         return false;
     };
-    let Ok(right) = chrono::DateTime::parse_from_rfc3339(right) else {
+    let Ok(right) = crate::timeutil::parse_rfc3339(right) else {
         return false;
     };
-    (left - right).num_minutes().abs() <= minutes
+    left.duration_since(right).as_secs().abs() / 60 <= minutes
 }
 
 pub(super) fn stage_order(stage: &HistoryCausalStage) -> u8 {

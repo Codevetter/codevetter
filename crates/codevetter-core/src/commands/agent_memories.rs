@@ -189,7 +189,7 @@ pub fn run_memory_receipt(
 
     Ok(MemoryReceipt {
         schema_version: MEMORY_RECEIPT_SCHEMA_VERSION.to_string(),
-        generated_at: chrono::Utc::now().to_rfc3339(),
+        generated_at: crate::timeutil::now_rfc3339(),
         operation,
         selected_source_id: selected.map(|source| source.id.clone()),
         candidate_locations_checked,
@@ -697,9 +697,11 @@ fn source_from_candidate(candidate: &Candidate) -> AgentMemorySource {
         exists,
         readable,
         file_size_bytes: metadata.as_ref().map(|m| m.len()),
-        modified_at: metadata
-            .and_then(|m| m.modified().ok())
-            .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339()),
+        modified_at: metadata.and_then(|m| m.modified().ok()).and_then(|t| {
+            jiff::Timestamp::try_from(t)
+                .ok()
+                .map(crate::timeutil::format_rfc3339_utc)
+        }),
         source_kind: candidate.source_kind.to_string(),
         preview,
         note: candidate.note.to_string(),

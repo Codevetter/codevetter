@@ -290,7 +290,7 @@ pub fn persist_composite_review(
                     .into(),
             ),
             status: Some(status),
-            completed_at: Some(chrono::Utc::now().to_rfc3339()),
+            completed_at: Some(crate::timeutil::now_rfc3339()),
             ..LocalReviewUpdate::default()
         },
     )

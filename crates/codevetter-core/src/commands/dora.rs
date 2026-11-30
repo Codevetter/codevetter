@@ -13,7 +13,6 @@ use std::collections::BTreeMap;
 use std::process::Command;
 use std::time::Duration;
 
-use chrono::{DateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::commands::git_metadata::{is_release_tag, read_git_tags};
@@ -92,7 +91,7 @@ pub async fn get_dora_metrics(
     let tags = read_tags(&trimmed)?;
     let commits = read_commits(&trimmed, window * 2)?; // wider so lead-time has history
 
-    let now = Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     let cutoff = now - (window as i64) * 86_400;
 
     let releases_in_window: Vec<&Tag> = tags
@@ -279,34 +278,38 @@ fn mttr_hours_for_release(
 }
 
 fn weekly_deploy_buckets(releases: &[ReleaseInfo]) -> Vec<WeeklyDeploy> {
-    use chrono::{Datelike, Duration as CDuration, NaiveDate};
-    let now_day = Utc::now().date_naive();
-    let dow = now_day.weekday().num_days_from_monday() as i64;
-    let current_monday = now_day - CDuration::days(dow);
-    let earliest_monday = current_monday - CDuration::weeks(11);
+    let now_day = jiff::tz::TimeZone::UTC
+        .to_datetime(jiff::Timestamp::now())
+        .date();
+    let dow = now_day.weekday().to_monday_zero_offset() as i64;
+    let current_monday = now_day - jiff::Span::new().days(dow);
+    let earliest_monday = current_monday - jiff::Span::new().weeks(11);
 
-    let mut by_week: BTreeMap<NaiveDate, u64> = BTreeMap::new();
+    let mut by_week: BTreeMap<jiff::civil::Date, u64> = BTreeMap::new();
     for r in releases {
         let Some(ts) = parse_rfc3339(&r.created_at) else {
             continue;
         };
-        let Some(dt) = Utc.timestamp_opt(ts, 0).single() else {
+        let Some(dt) = jiff::Timestamp::from_second(ts)
+            .ok()
+            .map(|ts| jiff::tz::TimeZone::UTC.to_datetime(ts))
+        else {
             continue;
         };
-        let d = dt.date_naive();
+        let d = dt.date();
         if d < earliest_monday {
             continue;
         }
-        let dow_c = d.weekday().num_days_from_monday() as i64;
-        let monday = d - CDuration::days(dow_c);
+        let dow_c = d.weekday().to_monday_zero_offset() as i64;
+        let monday = d - jiff::Span::new().days(dow_c);
         *by_week.entry(monday).or_insert(0) += 1;
     }
 
     let mut out = Vec::with_capacity(12);
     for i in 0..12 {
-        let monday = earliest_monday + CDuration::weeks(i);
+        let monday = earliest_monday + jiff::Span::new().weeks(i);
         out.push(WeeklyDeploy {
-            week_start: monday.format("%Y-%m-%d").to_string(),
+            week_start: monday.strftime("%Y-%m-%d").to_string(),
             deploys: by_week.get(&monday).copied().unwrap_or(0),
         });
     }
@@ -329,14 +332,16 @@ fn median(values: &mut [f64]) -> Option<f64> {
 }
 
 fn ts_to_rfc3339(ts: i64) -> String {
-    Utc.timestamp_opt(ts, 0)
-        .single()
-        .map(|dt| dt.to_rfc3339())
+    jiff::Timestamp::from_second(ts)
+        .ok()
+        .map(crate::timeutil::format_rfc3339_utc)
         .unwrap_or_default()
 }
 
 fn parse_rfc3339(s: &str) -> Option<i64> {
-    DateTime::parse_from_rfc3339(s).ok().map(|d| d.timestamp())
+    crate::timeutil::parse_rfc3339(s)
+        .ok()
+        .map(crate::timeutil::unix_seconds)
 }
 
 fn round1(x: f64) -> f64 {

@@ -1,5 +1,4 @@
 use crate::DbState;
-use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -198,7 +197,7 @@ pub fn attach_managed_work_process(
                 clean_optional(input.provider_session_id),
                 input.process_id,
                 start_identity,
-                Utc::now().to_rfc3339(),
+                crate::timeutil::now_rfc3339(),
             ],
         )
         .map_err(|error| error.to_string())?;
@@ -247,7 +246,7 @@ pub async fn run_managed_work_hook(
         .unwrap_or(5 * 60 * 1_000)
         .clamp(MIN_HOOK_TIMEOUT_MS, MAX_HOOK_TIMEOUT_MS);
     let checkpoint_id = format!("managed-checkpoint:{}", Uuid::new_v4());
-    let started_at = Utc::now().to_rfc3339();
+    let started_at = crate::timeutil::now_rfc3339();
     {
         let conn = db.0.lock().map_err(|error| error.to_string())?;
         conn.execute(
@@ -271,7 +270,7 @@ pub async fn run_managed_work_hook(
                 state = 'checking',
                 updated_at = ?3
              WHERE id = ?1",
-            params![run_id, checkpoint_id, Utc::now().to_rfc3339()],
+            params![run_id, checkpoint_id, crate::timeutil::now_rfc3339()],
         )
         .map_err(|error| error.to_string())?;
     }
@@ -336,7 +335,7 @@ pub async fn run_managed_work_hook(
                 "attention"
             },
             change_identity,
-            Utc::now().to_rfc3339(),
+            crate::timeutil::now_rfc3339(),
         ],
     )
     .map_err(|error| error.to_string())?;
@@ -490,7 +489,7 @@ fn create_managed_run(
             .next()
             .ok_or_else(|| "Managed run identity is invalid".to_string())?,
     );
-    let now = Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     conn.execute(
         "INSERT INTO managed_work_runs(
             id, work_item_id, provider, profile_id, profile_path, repo_path,
@@ -520,7 +519,7 @@ fn create_managed_run(
             "UPDATE managed_work_runs SET
                 state = 'failed', disconnected_reason = ?2, updated_at = ?3
              WHERE id = ?1",
-            params![run_id, error, Utc::now().to_rfc3339()],
+            params![run_id, error, crate::timeutil::now_rfc3339()],
         );
         return Err(error);
     }
@@ -547,7 +546,7 @@ fn create_managed_run(
             environment_json,
             ports_json,
             change_identity,
-            Utc::now().to_rfc3339()
+            crate::timeutil::now_rfc3339()
         ],
     )
     .map_err(|error| error.to_string())?;
@@ -593,7 +592,12 @@ fn reserve_ports(
                 "INSERT INTO managed_work_port_reservations(
                     run_id, port, purpose, reserved_at
                  ) VALUES(?1, ?2, ?3, ?4)",
-                params![run_id, i64::from(port), purpose, Utc::now().to_rfc3339()],
+                params![
+                    run_id,
+                    i64::from(port),
+                    purpose,
+                    crate::timeutil::now_rfc3339()
+                ],
             ) {
                 Ok(_) => {
                     selected = Some(port);
@@ -694,7 +698,7 @@ fn reconcile_run(conn: &Connection, run_id: &str) -> Result<ManagedWorkRun, Stri
             disconnected_reason = NULL,
             updated_at = ?3
          WHERE id = ?1",
-        params![run.id, change_identity, Utc::now().to_rfc3339()],
+        params![run.id, change_identity, crate::timeutil::now_rfc3339()],
     )
     .map_err(|error| error.to_string())?;
     get_run(conn, run_id)?.ok_or_else(|| "Managed run not found".to_string())
@@ -711,7 +715,7 @@ fn disconnect_run(
             disconnected_reason = ?2,
             updated_at = ?3
          WHERE id = ?1",
-        params![run.id, reason, Utc::now().to_rfc3339()],
+        params![run.id, reason, crate::timeutil::now_rfc3339()],
     )
     .map_err(|error| error.to_string())?;
     get_run(conn, &run.id)?.ok_or_else(|| "Managed run not found".to_string())
@@ -801,7 +805,7 @@ fn archive_run(conn: &Connection, run_id: &str) -> Result<ManagedWorkRun, String
             terminal_id = NULL,
             updated_at = ?2
          WHERE id = ?1",
-        params![run_id, Utc::now().to_rfc3339()],
+        params![run_id, crate::timeutil::now_rfc3339()],
     )
     .map_err(|error| error.to_string())?;
     get_run(conn, run_id)?.ok_or_else(|| "Managed run not found".to_string())
@@ -870,7 +874,7 @@ fn create_closure(
         )
         .map_err(|error| error.to_string())?;
     let id = format!("intent-closure:{}", Uuid::new_v4());
-    let created_at = Utc::now().to_rfc3339();
+    let created_at = crate::timeutil::now_rfc3339();
     conn.execute(
         "INSERT INTO intent_closure_receipts(
             id, work_item_id, goal_version, goal_text, acceptance_criteria_json,

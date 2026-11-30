@@ -224,7 +224,7 @@ pub fn build_agent_fix_packet(
     }
     let mut packet = AgentFixPacketReceipt {
         schema_version: SCHEMA_VERSION.into(),
-        created_at: chrono::Utc::now().to_rfc3339(),
+        created_at: crate::timeutil::now_rfc3339(),
         run_id: run_id.to_string(),
         repo_path,
         source,

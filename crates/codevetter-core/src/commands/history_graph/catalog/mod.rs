@@ -620,7 +620,7 @@ fn build_timeline_bundle_from_facts(
             schema_version: 1,
             repo_path: root.to_string_lossy().to_string(),
             head,
-            generated_at: Utc::now().to_rfc3339(),
+            generated_at: crate::timeutil::now_rfc3339(),
             truncated,
             is_shallow,
             coverage_complete: !is_shallow && !truncated,

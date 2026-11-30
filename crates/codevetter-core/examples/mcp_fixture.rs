@@ -1,6 +1,5 @@
 //! Builds an isolated MCP benchmark fixture without writing to the protected repository.
 
-use chrono::{Duration, SecondsFormat, TimeZone, Utc};
 use codevetter_core::{
     commands::structural_graph::{
         storage::persist_snapshot,
@@ -13,6 +12,7 @@ use codevetter_core::{
     },
     db::schema::run_migrations,
 };
+use jiff::{tz::TimeZone, SignedDuration, Timestamp};
 use rusqlite::{params, Connection};
 use serde_json::json;
 use std::{
@@ -187,11 +187,13 @@ fn create_fixture_repository(repo: &Path) -> Result<Vec<FixtureRevision>, String
 }
 
 fn fixture_time(index: usize) -> String {
-    (Utc.with_ymd_and_hms(2025, 1, 1, 0, 0, 0)
-        .single()
-        .expect("fixture epoch is valid")
-        + Duration::hours(index as i64))
-    .to_rfc3339_opts(SecondsFormat::Secs, true)
+    let start: Timestamp = "2025-01-01T00:00:00Z"
+        .parse()
+        .expect("fixture epoch is valid");
+    TimeZone::UTC
+        .to_datetime(start + SignedDuration::from_hours(index as i64))
+        .strftime("%Y-%m-%dT%H:%M:%SZ")
+        .to_string()
 }
 
 fn configured_event_count() -> usize {

@@ -1,5 +1,4 @@
 use crate::commands::unpack_types::UnpackOutcomeRiskCalibration;
-use chrono::Utc;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -457,7 +456,7 @@ fn summarize_observations(
             Sha256::digest(identity_payload.to_string().as_bytes())
         );
         let summary_id = format!("calibration-summary:{}", Uuid::new_v4());
-        let created_at = Utc::now().to_rfc3339();
+        let created_at = crate::timeutil::now_rfc3339();
         let rerun_command = format!("Reopen Repo Unpacked for {repo_path} and refresh outcomes");
         conn.execute(
             "INSERT INTO outcome_calibration_summaries(

@@ -324,7 +324,7 @@ impl ArchaeologyAttemptRecorder for SqliteArchaeologyAttemptRecorder {
             "synthesize",
             PersistenceActorMode::Active,
         )?;
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = crate::timeutil::now_rfc3339();
         insert_pending_attempt(
             &connection,
             &self.plan,
@@ -354,7 +354,7 @@ impl ArchaeologyAttemptRecorder for SqliteArchaeologyAttemptRecorder {
             &self.selection,
             &self.descriptor,
             attempt,
-            &chrono::Utc::now().to_rfc3339(),
+            &crate::timeutil::now_rfc3339(),
         )
     }
 }
@@ -2185,7 +2185,7 @@ fn parse_exclusion(value: &str) -> Result<ArchaeologySynthesisExclusionCode, Str
 }
 
 fn validate_timestamp(value: &str) -> Result<(), String> {
-    chrono::DateTime::parse_from_rfc3339(value)
+    crate::timeutil::parse_rfc3339(value)
         .map(|_| ())
         .map_err(|_| "Archaeology synthesis timestamp must be RFC 3339".into())
 }

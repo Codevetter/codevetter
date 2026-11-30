@@ -18,7 +18,6 @@ use super::types::{
     BUNDLED_ENGINE_VERSION, STRUCTURAL_GRAPH_SCHEMA_VERSION,
 };
 use crate::DbState;
-use chrono::DateTime;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -726,9 +725,9 @@ fn reconcile_file_cursors(
     previous_files: &[StructuralGraphFileRecord],
     indexed_at: &str,
 ) -> Result<(Vec<String>, Vec<String>), String> {
-    let indexed_millis = DateTime::parse_from_rfc3339(indexed_at)
+    let indexed_millis = crate::timeutil::parse_rfc3339(indexed_at)
         .ok()
-        .map(|timestamp| timestamp.timestamp_millis());
+        .map(crate::timeutil::unix_millis);
     let previous_by_path = previous_files
         .iter()
         .map(|file| (file.path.as_str(), file))

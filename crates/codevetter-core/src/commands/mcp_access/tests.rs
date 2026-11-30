@@ -10,7 +10,7 @@ fn fixture() -> Connection {
                 repo_path, repository_fingerprint, indexed_head, status,
                 created_at, updated_at
              ) VALUES ('/fixture', 'fixture', 'head', 'ready', ?1, ?1)",
-            [Utc::now().to_rfc3339()],
+            [crate::timeutil::now_rfc3339()],
         )
         .expect("history");
     connection
@@ -18,7 +18,7 @@ fn fixture() -> Connection {
             "INSERT INTO mcp_repository_scopes (
                 repo_path, repo_id, enabled, created_at, updated_at
              ) VALUES ('/fixture', 'opaque-repo', 1, ?1, ?1)",
-            [Utc::now().to_rfc3339()],
+            [crate::timeutil::now_rfc3339()],
         )
         .expect("scope");
     connection
@@ -120,7 +120,7 @@ fn settings_preview_creates_a_stable_disabled_scope() {
                 repo_path, repository_fingerprint, indexed_head, status,
                 created_at, updated_at
              ) VALUES (?1, 'fixture', 'indexed-head', 'ready', ?2, ?2)",
-            params![repo_path, Utc::now().to_rfc3339()],
+            params![repo_path, crate::timeutil::now_rfc3339()],
         )
         .expect("history");
     let db = DbState(Arc::new(Mutex::new(connection)));
@@ -153,7 +153,7 @@ fn shared_mcp_settings_receipt_preserves_scope_and_authority_transitions() {
                 repo_path, repository_fingerprint, indexed_head, status,
                 created_at, updated_at
              ) VALUES (?1, 'fixture', 'indexed-head', 'ready', ?2, ?2)",
-            params![repo_path, Utc::now().to_rfc3339()],
+            params![repo_path, crate::timeutil::now_rfc3339()],
         )
         .expect("history");
     let db = DbState(Arc::new(Mutex::new(connection)));

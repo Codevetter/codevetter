@@ -121,7 +121,7 @@ pub async fn register_repo_project(
     let name = display_name
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| display_name_from_path(&trimmed));
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
 
     let conn = conn_lock(&db)?;
     crate::db::with_busy_retry(
@@ -397,7 +397,7 @@ pub async fn save_intel_snapshot(
         return Err("repo_path is empty".to_string());
     }
     let window = window_days.unwrap_or(90).max(7);
-    let started = chrono::Utc::now().to_rfc3339();
+    let started = crate::timeutil::now_rfc3339();
     let report_id = uuid::Uuid::new_v4().to_string();
 
     let report = intel::attribute_repo_path(&trimmed)?;
@@ -410,7 +410,7 @@ pub async fn save_intel_snapshot(
         .map(serde_json::to_string)
         .transpose()
         .map_err(|e| e.to_string())?;
-    let completed = chrono::Utc::now().to_rfc3339();
+    let completed = crate::timeutil::now_rfc3339();
     let repo_name = display_name_from_path(&trimmed);
     let commit_sha = current_head_sha(&trimmed).ok();
 

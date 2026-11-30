@@ -240,7 +240,7 @@ fn finalize_historical_snapshot(
         id: snapshot_id,
         repo_path: storage_repo_path.to_string(),
         repo_head: Some(revision.to_string()),
-        created_at: Utc::now().to_rfc3339(),
+        created_at: crate::timeutil::now_rfc3339(),
         engine: BundledTreeSitterEngine.info(),
         cursor: Some(cursor),
         ignore_fingerprint: Some(current_ignore_fingerprint()),
