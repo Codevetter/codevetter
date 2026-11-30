@@ -162,3 +162,22 @@ CREATE TABLE IF NOT EXISTS structural_graph_packed_snapshots (
     edge_count              INTEGER NOT NULL,
     diagnostic_count        INTEGER NOT NULL
 );
+
+-- The snapshot row is written in the same transaction as its normalized
+-- contents. Triggers also cover writers from before packed storage.
+CREATE TABLE IF NOT EXISTS structural_graph_snapshot_writes (
+    snapshot_id TEXT PRIMARY KEY REFERENCES structural_graph_snapshots(id) ON DELETE CASCADE,
+    token BLOB NOT NULL
+);
+
+CREATE TRIGGER IF NOT EXISTS structural_graph_snapshot_insert_token
+AFTER INSERT ON structural_graph_snapshots BEGIN
+    INSERT INTO structural_graph_snapshot_writes (snapshot_id, token) VALUES (NEW.id, randomblob(16))
+    ON CONFLICT(snapshot_id) DO UPDATE SET token = excluded.token;
+END;
+
+CREATE TRIGGER IF NOT EXISTS structural_graph_snapshot_update_token
+AFTER UPDATE ON structural_graph_snapshots BEGIN
+    INSERT INTO structural_graph_snapshot_writes (snapshot_id, token) VALUES (NEW.id, randomblob(16))
+    ON CONFLICT(snapshot_id) DO UPDATE SET token = excluded.token;
+END;

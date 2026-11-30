@@ -39,6 +39,7 @@ mod tests {
                 "structural_graph_nodes".to_string(),
                 "structural_graph_packed_snapshots".to_string(),
                 "structural_graph_snapshot_files".to_string(),
+                "structural_graph_snapshot_writes".to_string(),
                 "structural_graph_snapshots".to_string(),
                 "structural_graph_sources".to_string(),
             ])

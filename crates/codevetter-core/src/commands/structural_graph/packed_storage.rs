@@ -2,7 +2,9 @@ use std::io::{BufReader, BufWriter, Read, Write};
 use std::time::Duration;
 
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use rusqlite::{
+    params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
+};
 use tokio::sync::Semaphore;
 
 use super::storage::{clear_snapshot_rows, load_snapshot_by_id, storage_error};
@@ -72,12 +74,35 @@ pub(super) fn archive_superseded_snapshot(
     connection: &Connection,
     repo_path: &str,
 ) -> Result<(), StructuralGraphError> {
-    let transaction = connection
-        .unchecked_transaction()
-        .map_err(storage_error("start structural graph archive"))?;
-    let superseded = transaction
+    if let Some(archive) = prepare_superseded_archive(connection, repo_path)? {
+        commit_archive(connection, repo_path, archive)?;
+    }
+    Ok(())
+}
+
+#[derive(PartialEq, Eq)]
+struct ArchiveCandidate {
+    id: String,
+    write_token: Option<Vec<u8>>,
+}
+
+pub(super) struct PreparedArchive {
+    candidate: ArchiveCandidate,
+    payload: Vec<u8>,
+    uncompressed_bytes: i64,
+    node_count: i64,
+    edge_count: i64,
+    diagnostic_count: i64,
+}
+
+fn superseded_snapshot(
+    connection: &Connection,
+    repo_path: &str,
+) -> Result<Option<ArchiveCandidate>, StructuralGraphError> {
+    connection
         .query_row(
-            "SELECT s.id FROM structural_graph_snapshots s
+            "SELECT s.id, writes.token FROM structural_graph_snapshots s
+             LEFT JOIN structural_graph_snapshot_writes writes ON writes.snapshot_id = s.id
              WHERE s.repo_path = ?1 AND s.status = 'ready'
                AND s.repo_path NOT LIKE 'history:%'
                AND s.repo_path NOT LIKE '%::codevetter-history'
@@ -90,19 +115,55 @@ pub(super) fn archive_superseded_snapshot(
                AND NOT EXISTS (SELECT 1 FROM history_graph_snapshot_blobs b WHERE b.snapshot_id = s.id)
              ORDER BY s.created_at DESC, s.id DESC LIMIT 1",
             [repo_path],
-            |row| row.get::<_, String>(0),
+            |row| Ok(ArchiveCandidate { id: row.get(0)?, write_token: row.get(1)? }),
         )
         .optional()
-        .map_err(storage_error("select superseded structural graph"))?;
-    if let Some(id) = superseded {
-        let snapshot = load_snapshot_by_id(&transaction, repo_path, &id)?
-            .ok_or_else(|| StructuralGraphError::Storage("Superseded graph disappeared".into()))?;
-        store_archive(&transaction, &snapshot)?;
-        clear_snapshot_rows(&transaction, &id)?;
+        .map_err(storage_error("select superseded structural graph"))
+}
+
+pub(super) fn prepare_superseded_archive(
+    connection: &Connection,
+    repo_path: &str,
+) -> Result<Option<PreparedArchive>, StructuralGraphError> {
+    let transaction = connection
+        .unchecked_transaction()
+        .map_err(storage_error("read structural graph archive source"))?;
+    let Some(candidate) = superseded_snapshot(&transaction, repo_path)? else {
+        return Ok(None);
+    };
+    let snapshot = load_snapshot_by_id(&transaction, repo_path, &candidate.id)?
+        .ok_or_else(|| StructuralGraphError::Storage("Superseded graph disappeared".into()))?;
+    transaction.commit().map_err(storage_error(
+        "finish reading structural graph archive source",
+    ))?;
+    encode_archive(candidate, &snapshot).map(Some)
+}
+
+pub(super) fn commit_archive(
+    connection: &Connection,
+    repo_path: &str,
+    archive: PreparedArchive,
+) -> Result<(), StructuralGraphError> {
+    // The write transaction starts after compression, so unrelated WAL writes
+    // during preparation never require an upgrade of an obsolete read snapshot.
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)
+        .map_err(storage_error("start structural graph archive write"))?;
+    if superseded_snapshot(&transaction, repo_path)?.as_ref() == Some(&archive.candidate) {
+        let id = &archive.candidate.id;
+        transaction
+            .execute(
+                "INSERT OR REPLACE INTO structural_graph_packed_snapshots
+                   (snapshot_id, encoding, payload, uncompressed_bytes, node_count, edge_count, diagnostic_count)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![id, ENCODING, archive.payload, archive.uncompressed_bytes,
+                        archive.node_count, archive.edge_count, archive.diagnostic_count],
+            )
+            .map_err(storage_error("write structural graph archive"))?;
+        clear_snapshot_rows(&transaction, id)?;
         transaction
             .execute(
                 "UPDATE structural_graph_snapshots SET status = 'archived' WHERE id = ?1",
-                [&id],
+                [id],
             )
             .map_err(storage_error("mark structural graph archived"))?;
     }
@@ -111,10 +172,10 @@ pub(super) fn archive_superseded_snapshot(
         .map_err(storage_error("commit structural graph archive"))
 }
 
-fn store_archive(
-    connection: &Connection,
+fn encode_archive(
+    candidate: ArchiveCandidate,
     snapshot: &StructuralGraphSnapshot,
-) -> Result<(), StructuralGraphError> {
+) -> Result<PreparedArchive, StructuralGraphError> {
     let mut writer = BufWriter::with_capacity(
         CODEC_BUFFER_BYTES,
         BoundedEncoder {
@@ -130,23 +191,14 @@ fn store_archive(
         .encoder
         .finish()
         .map_err(|error| archive_error("compress", error))?;
-    connection
-        .execute(
-            "INSERT OR REPLACE INTO structural_graph_packed_snapshots
-               (snapshot_id, encoding, payload, uncompressed_bytes, node_count, edge_count, diagnostic_count)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                snapshot.id,
-                ENCODING,
-                payload,
-                writer.bytes_written as i64,
-                snapshot.nodes.len() as i64,
-                snapshot.edges.len() as i64,
-                snapshot.diagnostics.len() as i64,
-            ],
-        )
-        .map_err(storage_error("write structural graph archive"))?;
-    Ok(())
+    Ok(PreparedArchive {
+        candidate,
+        payload,
+        uncompressed_bytes: writer.bytes_written as i64,
+        node_count: snapshot.nodes.len() as i64,
+        edge_count: snapshot.edges.len() as i64,
+        diagnostic_count: snapshot.diagnostics.len() as i64,
+    })
 }
 
 pub(super) fn load_if_archived(

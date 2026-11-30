@@ -1810,6 +1810,7 @@ mod tests {
                 "structural_graph_nodes",
                 "structural_graph_packed_snapshots",
                 "structural_graph_snapshot_files",
+                "structural_graph_snapshot_writes",
                 "structural_graph_snapshots",
                 "structural_graph_sources",
             ]

@@ -1452,7 +1452,9 @@ pub(super) fn storage_error(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::structural_graph::packed_storage::archive_superseded_snapshot;
+    use crate::commands::structural_graph::packed_storage::{
+        archive_superseded_snapshot, commit_archive, prepare_superseded_archive,
+    };
     use crate::commands::structural_graph::types::{
         stable_graph_id, LanguageCoverage, StructuralCloneGroup, StructuralCloneRegion,
         StructuralCodeMetrics, StructuralGraphCommunity, StructuralGraphCoverage,
@@ -1653,6 +1655,34 @@ mod tests {
             .execute_batch("DROP TRIGGER reject_archive_delete")
             .unwrap();
         let writer = Connection::open(&database).expect("separate archive writer");
+        let prepared = prepare_superseded_archive(&connection, "/repo")
+            .unwrap()
+            .unwrap();
+        let mut replacement = snapshot.clone();
+        replacement.nodes[0].label = "replaced while packing".into();
+        persist_snapshot(&writer, &replacement).unwrap();
+        commit_archive(&connection, "/repo", prepared).unwrap();
+        assert!(load_if_archived(&connection, &snapshot.id, None)
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            load_snapshot_by_id(&connection, "/repo", &snapshot.id).unwrap(),
+            Some(replacement)
+        );
+        persist_snapshot(&writer, &snapshot).unwrap();
+
+        let prepared = prepare_superseded_archive(&writer, "/repo")
+            .unwrap()
+            .unwrap();
+        connection
+            .execute_batch("CREATE TABLE unrelated_write (marker TEXT); INSERT INTO unrelated_write VALUES ('preserved');")
+            .unwrap();
+        commit_archive(&writer, "/repo", prepared).unwrap();
+        assert_eq!(
+            load_if_archived(&writer, &snapshot.id, None).unwrap(),
+            Some(snapshot.clone())
+        );
+        persist_snapshot(&writer, &snapshot).unwrap();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
@@ -1677,6 +1707,10 @@ mod tests {
                 Some(snapshot.clone())
             );
         }
+        let marker: String = connection
+            .query_row("SELECT marker FROM unrelated_write", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(marker, "preserved");
 
         assert_eq!(
             load_latest_snapshot(&connection, "/repo").unwrap(),
