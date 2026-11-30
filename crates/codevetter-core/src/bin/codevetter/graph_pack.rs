@@ -10,19 +10,30 @@ use std::path::{Path, PathBuf};
 
 const HELP: &str = "codevetter graph-pack export <repository> <file>
 codevetter graph-pack inspect <file>
-codevetter graph-pack search <file> <text>
+codevetter graph-pack search <file> <text> [--cursor <cursor>]
 codevetter graph-pack callers <file> <symbol-or-id>
 
 Navigation files carry one indexed revision, with symbols, relationships and
 source coordinates. Export reads the local graph database. The other commands
 read the navigation file directly.
+Source coordinates refer to indexed content, which can include working-tree edits.
 ";
 
 pub enum Command {
-    Export { repo: PathBuf, file: PathBuf },
+    Export {
+        repo: PathBuf,
+        file: PathBuf,
+    },
     Inspect(PathBuf),
-    Search { file: PathBuf, text: String },
-    Callers { file: PathBuf, symbol: String },
+    Search {
+        file: PathBuf,
+        text: String,
+        cursor: Option<String>,
+    },
+    Callers {
+        file: PathBuf,
+        symbol: String,
+    },
     Help,
 }
 
@@ -38,7 +49,15 @@ pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Command, String>
         [verb, file, text] if verb == "search" => Ok(Command::Search {
             file: file.into(),
             text: text.clone(),
+            cursor: None,
         }),
+        [verb, file, text, flag, cursor] if verb == "search" && flag == "--cursor" => {
+            Ok(Command::Search {
+                file: file.into(),
+                text: text.clone(),
+                cursor: Some(cursor.clone()),
+            })
+        }
         [verb, file, symbol] if verb == "callers" => Ok(Command::Callers {
             file: file.into(),
             symbol: symbol.clone(),
@@ -59,16 +78,16 @@ pub fn run(command: Command) -> Result<i32, String> {
             let (graph, bytes) = open(&file)?;
             json!({"profile": PROFILE, "bytes": bytes, "graph": graph.metadata})
         }
-        Command::Search { file, text } => {
+        Command::Search { file, text, cursor } => {
             let (graph, _) = open(&file)?;
             let result = query::search_page(
                 &graph.snapshot,
                 &text,
                 &GraphQueryFilter::default(),
                 Some(20),
-                None,
+                cursor.as_deref(),
             )?;
-            json!({"profile": PROFILE, "result": result})
+            json!({"profile": PROFILE, "graph": graph.metadata, "result": result})
         }
         Command::Callers { file, symbol } => {
             let (graph, _) = open(&file)?;
@@ -84,7 +103,7 @@ pub fn run(command: Command) -> Result<i32, String> {
                 &filter,
                 Some(40),
             )?;
-            json!({"profile": PROFILE, "result": result})
+            json!({"profile": PROFILE, "graph": graph.metadata, "result": result})
         }
     };
     println!(
@@ -103,9 +122,6 @@ fn export(repo: &Path, file: &Path) -> Result<serde_json::Value, String> {
         super::open_read_only_app_database()?.ok_or("CodeVetter graph database is unavailable")?;
     let graph = StructuralGraphReadService::new(&connection, repo).snapshot()?;
     let bytes = compact::pack(&graph)?;
-    drop(graph);
-    // Apply the same bounds as the standalone reader before publishing a file.
-    let metadata = compact::unpack(&bytes)?.metadata;
     let directory = file
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -119,8 +135,9 @@ fn export(repo: &Path, file: &Path) -> Result<serde_json::Value, String> {
         .persist_noclobber(file)
         .map_err(|error| format!("write compact graph: {error}"))?;
     Ok(json!({
-        "profile": PROFILE, "file": file, "bytes": bytes.len(), "snapshot_id": metadata.snapshot_id,
-        "indexed_head": metadata.repo_head, "nodes": metadata.nodes, "edges": metadata.edges,
+        "profile": PROFILE, "file": file, "bytes": bytes.len(), "snapshot_id": graph.id,
+        "repo_head": graph.repo_head, "source_cursor": graph.cursor, "indexed_at": graph.created_at,
+        "nodes": graph.nodes.len(), "edges": graph.edges.len(),
     }))
 }
 

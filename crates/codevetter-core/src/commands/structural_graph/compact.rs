@@ -23,9 +23,11 @@ const MAX_EXPANDED_STRING_BYTES: usize = 192 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompactGraphMetadata {
+    pub schema_version: i64,
     pub snapshot_id: String,
     pub repo_path: String,
     pub repo_head: Option<String>,
+    pub source_cursor: Option<String>,
     pub engine: StructuralGraphEngineInfo,
     pub coverage: StructuralGraphCoverage,
     pub created_at: String,
@@ -149,6 +151,7 @@ impl<'a> Vocabulary<'a> {
 }
 
 pub fn pack(snapshot: &StructuralGraphSnapshot) -> Result<Vec<u8>> {
+    check_schema(snapshot.schema_version)?;
     let anchors = snapshot
         .nodes
         .iter()
@@ -157,9 +160,11 @@ pub fn pack(snapshot: &StructuralGraphSnapshot) -> Result<Vec<u8>> {
         .sum();
     check_counts(snapshot.nodes.len(), snapshot.edges.len(), anchors)?;
     let metadata = CompactGraphMetadata {
+        schema_version: snapshot.schema_version,
         snapshot_id: snapshot.id.clone(),
         repo_path: snapshot.repo_path.clone(),
         repo_head: snapshot.repo_head.clone(),
+        source_cursor: snapshot.cursor.clone(),
         engine: snapshot.engine.clone(),
         coverage: snapshot.coverage.clone(),
         created_at: snapshot.created_at.clone(),
@@ -213,17 +218,24 @@ pub fn pack(snapshot: &StructuralGraphSnapshot) -> Result<Vec<u8>> {
         frame(&mut payload, name.as_bytes())?;
     }
     payload.extend(records);
-    wire::encode(&payload)
+    let file = wire::encode(&payload)?;
+    decode_payload(&payload)?;
+    Ok(file)
 }
 
 pub fn unpack(file: &[u8]) -> Result<CompactGraph> {
     let raw = wire::decode(file)?;
-    let mut input = Reader::new(&raw);
+    decode_payload(&raw)
+}
+
+fn decode_payload(raw: &[u8]) -> Result<CompactGraph> {
+    let mut input = Reader::new(raw);
     let header = input.frame()?;
     if header.len() > 256 * 1024 {
         return Err(invalid("metadata exceeds the format limit"));
     }
     let metadata: CompactGraphMetadata = parse_json(header)?;
+    check_schema(metadata.schema_version)?;
     check_counts(metadata.nodes, metadata.edges, metadata.anchors)?;
     let dictionary = Vocabulary::open(&mut input)?;
     let mut anchors = metadata.anchors;
@@ -244,7 +256,7 @@ pub fn unpack(file: &[u8]) -> Result<CompactGraph> {
         (&a.kind, &a.from, &a.to, &a.id).cmp(&(&b.kind, &b.from, &b.to, &b.id))
     });
     let snapshot = StructuralGraphSnapshot {
-        schema_version: STRUCTURAL_GRAPH_SCHEMA_VERSION,
+        schema_version: metadata.schema_version,
         id: metadata.snapshot_id.clone(),
         repo_path: metadata.repo_path.clone(),
         repo_head: metadata.repo_head.clone(),
@@ -252,7 +264,7 @@ pub fn unpack(file: &[u8]) -> Result<CompactGraph> {
         engine: metadata.engine.clone(),
         coverage: metadata.coverage.clone(),
         truncated: metadata.truncated,
-        cursor: None,
+        cursor: metadata.source_cursor.clone(),
         ignore_fingerprint: None,
         nodes,
         edges,
@@ -542,6 +554,13 @@ fn check_counts(nodes: usize, edges: usize, anchors: usize) -> Result<()> {
     Ok(())
 }
 
+fn check_schema(schema_version: i64) -> Result<()> {
+    if schema_version != STRUCTURAL_GRAPH_SCHEMA_VERSION {
+        return Err(invalid("unsupported snapshot schema"));
+    }
+    Ok(())
+}
+
 fn finish_columns<'a>(columns: impl Iterator<Item = Reader<'a>>) -> Result<()> {
     for col in columns {
         col.finish()?;
@@ -563,19 +582,23 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    #[ignore = "requires the representative SQLite copy in CODEVETTER_COMPACT_GRAPH_PROBE"]
+    #[ignore = "requires a SQLite copy and snapshot ID in CODEVETTER_COMPACT_GRAPH_{PROBE,SNAPSHOT}"]
     fn compact_navigation_qualifies_existing_fixture() {
         let path = std::env::var_os("CODEVETTER_COMPACT_GRAPH_PROBE").expect("SQLite copy");
+        let snapshot_id =
+            std::env::var("CODEVETTER_COMPACT_GRAPH_SNAPSHOT").expect("exact snapshot ID");
         let conn =
             rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
                 .unwrap();
-        let repo: String = conn.query_row(
-            "SELECT repo_path FROM structural_graph_snapshots WHERE status = 'ready' ORDER BY created_at DESC LIMIT 1",
-            [],
-            |row| row.get(0),
-        ).unwrap();
-        let canonical = super::super::service::StructuralGraphReadService::new(&conn, repo)
-            .snapshot()
+        let repo: String = conn
+            .query_row(
+                "SELECT repo_path FROM structural_graph_snapshots WHERE id = ?",
+                [&snapshot_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let canonical = super::super::storage::load_snapshot_by_id(&conn, &repo, &snapshot_id)
+            .unwrap()
             .unwrap();
         let packed = pack(&canonical).unwrap();
         let opened = unpack(&packed).unwrap();
@@ -614,6 +637,8 @@ mod tests {
         println!(
             "{}",
             json!({
+                "snapshot_id": opened.metadata.snapshot_id,
+                "repo_head": opened.metadata.repo_head,
                 "file_bytes": packed.len(),
                 "exact_node_rows": opened.metadata.nodes,
                 "exact_edge_rows": opened.metadata.edges,
@@ -629,6 +654,7 @@ mod tests {
             "id": "snapshot:fixture",
             "repo_path": "/fixture",
             "repo_head": "abc",
+            "cursor": "indexed-tree",
             "created_at": "2026-01-01T00:00:00Z",
             "engine": {"id":"fixture","version":"1","bundled":true,"syntax_aware":true},
             "coverage": StructuralGraphCoverage::default(),
@@ -658,6 +684,7 @@ mod tests {
         let opened = unpack(&packed).unwrap();
         assert_eq!(opened.metadata.anchors, 5);
         assert_eq!(opened.snapshot.repo_head, snapshot.repo_head);
+        assert_eq!(opened.metadata.source_cursor, snapshot.cursor);
         let mut expected_nodes = snapshot.nodes.clone();
         for node in &mut expected_nodes {
             for source in &mut node.sources {
@@ -671,11 +698,37 @@ mod tests {
         assert_eq!(opened.snapshot.nodes, expected_nodes);
         assert_eq!(opened.snapshot.edges, expected_edges);
 
+        // Warm the index on the same public snapshot with a different order.
+        use super::super::query::{resolve_node, search, GraphQueryFilter};
+        let mut reversed = snapshot.clone();
+        reversed.nodes.reverse();
+        let wanted = "function:0000000000000001";
+        for view in [&reversed, &opened.snapshot, &reversed] {
+            assert_eq!(resolve_node(view, wanted).unwrap().id, wanted);
+            let results = search(view, wanted, &GraphQueryFilter::default(), Some(1));
+            assert_eq!(results.hits.first().unwrap().node.id, wanted);
+        }
+
+        let mut invalid = snapshot.clone();
+        invalid.edges.push(invalid.edges[0].clone());
+        assert!(pack(&invalid)
+            .unwrap_err()
+            .contains("duplicate edge identity"));
+        invalid.edges.pop();
+        invalid.repo_path = "x".repeat(256 * 1024);
+        assert!(pack(&invalid).unwrap_err().contains("metadata exceeds"));
+        invalid.schema_version += 1;
+        assert!(pack(&invalid)
+            .unwrap_err()
+            .contains("unsupported snapshot schema"));
+
         let mut corrupt = packed.clone();
         corrupt[8] ^= 1;
         assert!(unpack(&corrupt).is_err());
         assert!(unpack(&packed[..40]).is_err());
         assert!(unpack(&packed[..packed.len() - 1]).is_err());
+        assert!(unpack(&packed[..packed.len() - 2]).is_err());
+        assert!(unpack(&packed[..packed.len() - 3]).is_err());
         assert!(unpack(&packed[..packed.len() - 4]).is_err());
         let mut trailing = packed;
         trailing.push(0);
