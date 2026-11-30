@@ -51,14 +51,22 @@ public final class WorkbenchModel {
   public var section: WorkbenchSection = .review
   public var commandPalettePresented = false
   public var selectedCapabilityID = "verification.local_check"
-  public var repositoryPath = ""
-  public var change = "main...HEAD"
+  public var repositoryPath = "" {
+    didSet { if repositoryPath != oldValue { reviewAgent = "codex" } }
+  }
+  public var change = "main...HEAD" {
+    didSet { if change != oldValue { reviewAgent = "codex" } }
+  }
   var reviewScopeIsPinned = false
-  public var task = ""
+  public var task = "" {
+    didSet { if task != oldValue { reviewAgent = "codex" } }
+  }
   public var reviewAgent = "codex"
   public var choosingRepository = false
   public var choosingSpecs = false
-  public var specPaths: [String] = []
+  public var specPaths: [String] = [] {
+    didSet { if specPaths != oldValue { reviewAgent = "codex" } }
+  }
   public var selectedRequirementIDs: Set<String> = []
   public var specIssue: String?
   public var verificationState: VerificationState = .ready
@@ -814,6 +822,7 @@ public final class WorkbenchModel {
   public func resetVerification() {
     runner.cancel(requestID: activeReviewRequestID)
     runTask?.cancel()
+    reviewAgent = "codex"
     clearProof()
     verificationState = .ready
     statusMessage = "Ready to plan another executable verification."
@@ -2898,6 +2907,8 @@ public final class WorkbenchModel {
       specPaths: specPaths,
       selectedRequirementIDs: selectedRequirementIDs.sorted()
     )
+    // A review's explicit executor selection only authorizes this execution.
+    if !preflight { reviewAgent = "codex" }
     runTask = Task { [weak self] in
       guard let self else { return }
       defer {

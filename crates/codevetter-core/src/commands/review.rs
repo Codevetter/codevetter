@@ -2936,7 +2936,7 @@ pub async fn fix_findings(
     agent: Option<String>,
 ) -> Result<Value, String> {
     let agent = agent
-        .filter(|value| matches!(value.as_str(), "claude" | "gemini"))
+        .filter(|value| matches!(value.as_str(), "claude" | "claude-code" | "gemini"))
         .ok_or("This legacy fix workflow requires an explicit Claude or Gemini executor. For Codex, use an isolated fix attempt.")?;
     let start_time = std::time::Instant::now();
 

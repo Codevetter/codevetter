@@ -25,6 +25,8 @@ use crate::agent::types::AgentStep;
 use crate::db::queries;
 use crate::DbState;
 
+use super::review::resolve_agent_cli_path;
+
 const STEP_EVENT: &str = "sandbox:step";
 
 // Verdicts. Keep in sync with the TS union.
@@ -183,6 +185,7 @@ async fn run_branch_sandbox_with_emitter(
     input: SandboxRunInput,
     emit: SandboxStepEmitter,
 ) -> Result<SandboxRunResult, String> {
+    let synthesis_args = sandbox_synthesis_args(&input.options.provider)?;
     let started = Instant::now();
     let run_id = uuid::Uuid::new_v4().to_string();
 
@@ -319,6 +322,7 @@ async fn run_branch_sandbox_with_emitter(
     });
     let synth = synthesize_verdict(
         &input.options.provider,
+        synthesis_args,
         &input.branch,
         &agent_steps,
         test_result.as_ref(),
@@ -732,31 +736,30 @@ fn default_browser_goal() -> String {
         .to_string()
 }
 
+fn sandbox_synthesis_args(provider: &str) -> Result<&'static [&'static str], String> {
+    Ok(match provider {
+        "codex" => &[
+            "exec",
+            "--sandbox",
+            "read-only",
+            "--skip-git-repo-check",
+            "-",
+        ],
+        "claude" => &["-p", "--output-format", "text"],
+        _ => return Err(format!("Unsupported sandbox agent executor `{provider}`.")),
+    })
+}
+
 async fn synthesize_verdict(
     provider: &str,
+    args: &[&str],
     branch: &str,
     agent_steps: &[AgentStep],
     test_result: Option<&TestRunResult>,
 ) -> Result<Synthesis, String> {
     let prompt = build_synthesis_prompt(branch, agent_steps, test_result);
-    let raw = match provider {
-        "codex" => {
-            spawn_oneshot(
-                "codex",
-                &[
-                    "exec",
-                    "--sandbox",
-                    "read-only",
-                    "--skip-git-repo-check",
-                    "-",
-                ],
-                &prompt,
-            )
-            .await?
-        }
-        "claude" => spawn_oneshot("claude", &["-p", "--output-format", "text"], &prompt).await?,
-        _ => return Err(format!("Unsupported sandbox agent executor `{provider}`.")),
-    };
+    let program = resolve_agent_cli_path(provider)?;
+    let raw = spawn_oneshot(&program, args, &prompt).await?;
     parse_synthesis(&raw)
 }
 
@@ -1028,10 +1031,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sandbox_rejects_an_unknown_synthesis_executor() {
-        let error = synthesize_verdict("unknown", "test", &[], None)
-            .await
-            .unwrap_err();
+    async fn sandbox_rejects_an_unknown_executor_before_setup() {
+        let db = DbState(Arc::new(std::sync::Mutex::new(
+            rusqlite::Connection::open_in_memory().unwrap(),
+        )));
+        let input = SandboxRunInput {
+            repo_path: "/nonexistent".into(),
+            branch: "candidate".into(),
+            base_branch: None,
+            review_id: None,
+            options: SandboxOptions {
+                provider: "unknown".into(),
+                ..SandboxOptions::default()
+            },
+        };
+        let error =
+            run_branch_sandbox_with_emitter(&db, input, Arc::new(|_| panic!("setup started")))
+                .await
+                .unwrap_err();
         assert!(error.contains("Unsupported sandbox agent executor"));
     }
 

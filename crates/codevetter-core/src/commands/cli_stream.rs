@@ -104,7 +104,13 @@ fn spawn_agent_child(
     let mut child = match agent {
         "codex" => {
             let mut cmd = StdCommand::new(cli_path);
-            cmd.args(["exec", "--json"]);
+            cmd.args([
+                "exec",
+                "--json",
+                "--sandbox",
+                "read-only",
+                "--skip-git-repo-check",
+            ]);
             if let Some(m) = model_arg {
                 cmd.args(["-m", m]);
             }

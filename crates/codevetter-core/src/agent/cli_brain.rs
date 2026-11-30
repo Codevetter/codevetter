@@ -29,6 +29,8 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
+use crate::commands::review::resolve_agent_cli_path;
+
 use super::brain::{Brain, BrainContext};
 use super::prompts::system_prompt_for_goal;
 use super::types::AgentAction;
@@ -202,8 +204,14 @@ impl CliBrain {
 async fn spawn_codex(ctx: &BrainContext<'_>, model: Option<&str>) -> Result<String, String> {
     let prompt = build_codex_prompt(ctx);
 
-    let mut cmd = Command::new("codex");
-    cmd.args(["exec", "--json"]);
+    let mut cmd = Command::new(resolve_agent_cli_path("codex")?);
+    cmd.args([
+        "exec",
+        "--json",
+        "--sandbox",
+        "read-only",
+        "--skip-git-repo-check",
+    ]);
     if let Some(m) = model {
         cmd.args(["--model", m]);
     }
