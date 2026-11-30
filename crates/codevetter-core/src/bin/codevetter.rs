@@ -2020,9 +2020,12 @@ fn run_runs(arguments: RunsArguments) -> Result<i32, String> {
                     );
                 }
                 println!(
-                    "Independent benefit: unknown; ingestion issues: {}",
-                    receipt.ingestion_issues.len()
+                    "Independent benefit: unknown; ingestion issues: {} scoped, {} unattributed",
+                    receipt.ingestion_issue_count, receipt.unattributed_ingestion_issue_count
                 );
+                for limitation in receipt.projection.limitations {
+                    println!("{limitation}");
+                }
             }
         }
         return Ok(0);
