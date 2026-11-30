@@ -43,11 +43,30 @@ fn focused_review_executes_correctness_skips_measurement_and_blocks_recursive_re
     git(&repo, &["init", "--initial-branch", "main"]);
     git(&repo, &["config", "user.name", "Fixture"]);
     git(&repo, &["config", "user.email", "fixture@example.test"]);
+    let outside = root.path().join("outside.mjs");
+    std::fs::write(&outside, "outside data fixture\n").unwrap();
+    std::os::unix::fs::symlink(&outside, repo.join("linked.mjs")).unwrap();
+    std::fs::write(repo.join(".gitattributes"), "source.mjs filter=fixture\n").unwrap();
+    std::fs::write(
+        repo.join(".gitignore"),
+        "ignored-review-input\nignored.md\n",
+    )
+    .unwrap();
+    std::fs::write(repo.join("ignored.md"), "ignored draft\n").unwrap();
+    std::fs::write(
+        repo.join("approved.md"),
+        "### Requirement: candidate-value\nPreserve the candidate value.\n",
+    )
+    .unwrap();
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-m", "baseline"]);
     std::fs::write(repo.join("source.mjs"), "export const value = 2;\n").unwrap();
     git(&repo, &["add", "source.mjs"]);
     git(&repo, &["commit", "-m", "candidate"]);
+
+    git(&repo, &["config", "filter.fixture.clean", "cat"]);
+    git(&repo, &["config", "filter.fixture.smudge", "false"]);
+    git(&repo, &["config", "filter.fixture.required", "true"]);
 
     // A local fixture executor verifies the worker role without any provider call.
     let calls = root.path().join("provider-calls");
@@ -64,9 +83,15 @@ if [ -n "$CV_REVIEW_READY" ]; then
         count=$((count + 1))
     done
     grep -Fxq 'export const value = 2;' source.mjs || exit 23
+    [ ! -L linked.mjs ] || exit 24
+    grep -Fxq "$CV_OUTSIDE_PATH" linked.mjs || exit 25
 fi
 if [ -n "$CV_REVIEW_MUTATE" ]; then
-    printf 'mutated\n' > source.mjs
+    if [ -z "$CV_REVIEW_GATE" ] || mkdir "$CV_REVIEW_GATE" 2>/dev/null; then
+        printf 'mutated\n' > ignored-review-input
+    else
+        sleep 0.3
+    fi
 fi
 printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","talk":{"files_read":["source.mjs"],"files_modified":[],"actions_summary":"Read fixture","unfinished_work":null,"key_decisions":"No defects","recommended_next_steps":"None"}}'
 "#).unwrap();
@@ -91,6 +116,7 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
             .env("PATH", &path)
             .env("CODEVETTER_APP_DATA_DIR", root.path().join("data"))
             .env("CODEVETTER_TEST_CALLS", &calls)
+            .env("CV_OUTSIDE_PATH", &outside)
             .args([
                 "check",
                 "--range",
@@ -109,6 +135,29 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
     let plan = command().arg("--preflight").output().expect("check plan");
     assert!(plan.status.success());
     let plan: Value = serde_json::from_slice(&plan.stdout).expect("canonical plan");
+    let approved_spec = command()
+        .args([
+            "--preflight",
+            "--spec",
+            "approved.md",
+            "--requirement",
+            "candidate-value",
+        ])
+        .output()
+        .unwrap();
+    assert!(approved_spec.status.success());
+    let approved_spec: Value = serde_json::from_slice(&approved_spec.stdout).unwrap();
+    assert_eq!(
+        approved_spec["spec_coverage"]["sources"][0]["path"],
+        "approved.md"
+    );
+    let rejected_spec = command()
+        .args(["--preflight", "--spec", "ignored.md"])
+        .output()
+        .unwrap();
+    assert!(!rejected_spec.status.success());
+    assert!(String::from_utf8_lossy(&rejected_spec.stderr).contains("approved commit"));
+    assert!(!calls.exists());
     let planned_source = format!(
         "{}..{}",
         plan["source"]["base_sha"].as_str().unwrap(),
@@ -232,4 +281,25 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
     assert!(!stale_plan.status.success());
     assert!(String::from_utf8_lossy(&stale_plan.stderr).contains("source changed after planning"));
     assert_eq!(std::fs::read(&calls).unwrap(), prior_calls);
+
+    std::fs::create_dir(repo.join("src")).unwrap();
+    std::fs::write(repo.join("src/auth.ts"), "export const session = false;\n").unwrap();
+    git(&repo, &["add", "src/auth.ts"]);
+    git(&repo, &["commit", "-m", "sensitive change"]);
+    let queued = command()
+        .args(["--task", "Verify queued specialists stop on drift"])
+        .env("CV_REVIEW_MUTATE", "1")
+        .env("CV_REVIEW_GATE", root.path().join("queue-mutation"))
+        .output()
+        .unwrap();
+    let queued: Value = serde_json::from_slice(&queued.stdout).unwrap();
+    assert_eq!(queued["stages"]["review"]["status"], "no_confidence");
+    let after = std::fs::read(&calls).unwrap();
+    let additional = after[prior_calls.len()..]
+        .split_inclusive(|byte| *byte == b'\n')
+        .count();
+    assert!(
+        (1..=3).contains(&additional),
+        "queued reviewer ran after drift"
+    );
 }

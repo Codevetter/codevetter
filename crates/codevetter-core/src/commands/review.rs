@@ -5,7 +5,8 @@ use crate::DbState;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::io::Write;
+use sha2::{Digest, Sha256};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command as StdCommand, Stdio};
 use std::sync::{
@@ -29,77 +30,153 @@ pub fn ensure_review_author() -> Result<(), String> {
 
 pub(super) struct DetachedReviewSource {
     _directory: tempfile::TempDir,
-    repository: PathBuf,
     checkout: PathBuf,
     head: String,
+    tree: [u8; 32],
 }
 
 impl DetachedReviewSource {
     pub(super) fn create(repository: &Path, head: &str) -> Result<Self, String> {
         let directory = super::sandbox::inference_working_directory(repository)?;
         let checkout = directory.path().join("checkout");
-        let output = StdCommand::new("git")
+
+        // Keep Git metadata private and share only immutable objects. Materialize
+        // the approved index without repository hooks, filters, or active links.
+        let mut clone = review_git(directory.path());
+        clone
             .args([
-                "-c",
-                "core.hooksPath=/dev/null",
-                "worktree",
-                "add",
-                "--detach",
+                "clone",
                 "--quiet",
+                "--shared",
+                "--no-checkout",
+                "--template=",
                 "--",
             ])
-            .arg(&checkout)
-            .arg(head)
-            .current_dir(repository)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|error| format!("Could not create detached review source: {error}"))?;
-        if !output.status.success() {
-            return Err(format!(
-                "Could not create detached review source: {}",
-                String::from_utf8_lossy(&output.stderr)
-                    .chars()
-                    .take(512)
-                    .collect::<String>()
-            ));
-        }
-        let source = Self {
+            .arg(repository)
+            .arg(&checkout);
+        require_review_git(clone)?;
+        let git = |args: &[&str]| {
+            let mut command = review_git(&checkout);
+            command.args(args);
+            require_review_git(command)
+        };
+        git(&["config", "core.symlinks", "false"])?;
+        git(&["config", "core.autocrlf", "false"])?;
+        git(&["config", "core.hooksPath", "/dev/null"])?;
+        let info = checkout.join(".git/info");
+        std::fs::create_dir_all(&info)
+            .and_then(|()| {
+                std::fs::write(
+                    info.join("attributes"),
+                    "* -filter -ident -text -eol -working-tree-encoding -crlf\n",
+                )
+            })
+            .map_err(|error| format!("Could not prepare review checkout attributes: {error}"))?;
+        git(&["update-ref", "--no-deref", "HEAD", head])?;
+        git(&["read-tree", "--reset", head])?;
+        git(&["checkout-index", "--all"])?;
+
+        let tree = review_tree_fingerprint(&checkout)
+            .map_err(|error| format!("Could not fingerprint the review checkout: {error}"))?;
+        Ok(Self {
             _directory: directory,
-            repository: repository.into(),
             checkout,
             head: head.into(),
-        };
-        if !source.is_clean() {
-            return Err("Detached review source does not match the approved commit".into());
-        }
-        Ok(source)
+            tree,
+        })
     }
 
     fn is_clean(&self) -> bool {
-        let git = |arguments: &[&str]| {
-            StdCommand::new("git")
-                .args(arguments)
-                .current_dir(&self.checkout)
-                .output()
-        };
-        git(&["rev-parse", "HEAD"]).is_ok_and(|output| {
-            output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == self.head
-        }) && git(&["status", "--porcelain=v1", "--untracked-files=all"])
-            .is_ok_and(|output| output.status.success() && output.stdout.is_empty())
+        let mut head = review_git(&self.checkout);
+        head.args(["rev-parse", "HEAD"]);
+        let mut index = review_git(&self.checkout);
+        index.args(["diff-index", "--cached", "--quiet", "HEAD", "--"]);
+        require_review_git(head)
+            .is_ok_and(|head| String::from_utf8_lossy(&head).trim() == self.head)
+            && require_review_git(index).is_ok()
+            && review_tree_fingerprint(&self.checkout).is_ok_and(|tree| tree == self.tree)
     }
 }
 
-impl Drop for DetachedReviewSource {
-    fn drop(&mut self) {
-        let removed = StdCommand::new("git")
-            .args(["worktree", "remove", "--force", "--"])
-            .arg(&self.checkout)
-            .current_dir(&self.repository)
-            .output();
-        if !removed.is_ok_and(|output| output.status.success()) {
-            log::warn!("Could not unregister the owned review checkout");
+fn review_git(root: &Path) -> StdCommand {
+    let mut command = StdCommand::new("git");
+    command
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_CONFIG_COUNT")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .arg("-c")
+        .arg("core.hooksPath=/dev/null")
+        .stdin(Stdio::null())
+        .current_dir(root);
+    command
+}
+
+fn require_review_git(mut command: StdCommand) -> Result<Vec<u8>, String> {
+    let output = command
+        .output()
+        .map_err(|error| format!("Could not prepare detached review source: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "Could not prepare detached review source: {}",
+            String::from_utf8_lossy(&output.stderr)
+                .chars()
+                .take(512)
+                .collect::<String>()
+        ));
+    }
+    Ok(output.stdout)
+}
+
+fn review_tree_fingerprint(root: &Path) -> std::io::Result<[u8; 32]> {
+    let mut digest = Sha256::new();
+    let mut directories = vec![PathBuf::new()];
+    let mut buffer = [0; 16 * 1024];
+    while let Some(directory) = directories.pop() {
+        let mut children =
+            std::fs::read_dir(root.join(&directory))?.collect::<std::io::Result<Vec<_>>>()?;
+        children.sort_unstable_by_key(|entry| entry.file_name());
+        for entry in children {
+            let name = entry.file_name();
+            if directory.as_os_str().is_empty() && name == ".git" {
+                continue;
+            }
+            let relative = directory.join(name);
+            let path = relative.as_os_str().as_encoded_bytes();
+            digest.update((path.len() as u64).to_le_bytes());
+            digest.update(path);
+            let metadata = std::fs::symlink_metadata(entry.path())?;
+            if metadata.is_dir() {
+                digest.update(b"dir");
+                directories.push(relative);
+                continue;
+            }
+            if !metadata.is_file() {
+                return Err(std::io::Error::other("unexpected non-regular review file"));
+            }
+            digest.update(b"file");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                digest.update(metadata.permissions().mode().to_le_bytes());
+            }
+            digest.update(metadata.len().to_le_bytes());
+            let mut file = std::fs::File::open(entry.path())?;
+            loop {
+                let count = file.read(&mut buffer)?;
+                if count == 0 {
+                    break;
+                }
+                digest.update(&buffer[..count]);
+            }
         }
     }
+    Ok(digest.finalize().into())
 }
 
 static ACTIVE_REVIEW_CANCELLATIONS: OnceLock<
@@ -2131,10 +2208,17 @@ pub(super) async fn run_cli_review_core_at(
         Path::new(review_path),
     )?;
     let run_id = uuid::Uuid::new_v4().to_string();
-    let mut review_manifest =
-        crate::commands::deterministic_review::new_manifest(run_id, target, agent.clone(), units);
-    let raw_diff =
-        crate::commands::deterministic_review::read_target_diff(&review_manifest.target)?;
+    let mut review_manifest = crate::commands::deterministic_review::new_manifest_from_checkout(
+        run_id,
+        target,
+        agent.clone(),
+        units,
+        Path::new(review_path),
+    );
+    let raw_diff = crate::commands::deterministic_review::read_target_diff_at(
+        &review_manifest.target,
+        Path::new(review_path),
+    )?;
 
     if raw_diff.trim().is_empty() {
         return Err("Empty diff — nothing to review".to_string());
@@ -2402,7 +2486,12 @@ pub(super) async fn run_cli_review_core_at(
     let mut join_set: tokio::task::JoinSet<SpecialistTaskResult> = tokio::task::JoinSet::new();
     let mut next = 0usize;
 
+    let mut source_changed = false;
     while next < total || !join_set.is_empty() {
+        if checkout.is_some_and(|source| !source.is_clean()) {
+            source_changed = true;
+            break;
+        }
         while join_set.len() < MAX_CONCURRENT_SPECIALISTS && next < total {
             let idx = next;
             let job = specialist_prompts[idx].clone();
@@ -2439,7 +2528,9 @@ pub(super) async fn run_cli_review_core_at(
         }
     }
 
-    if checkout.is_some_and(|source| !source.is_clean()) {
+    if source_changed || checkout.is_some_and(|source| !source.is_clean()) {
+        // Wait for in-flight workers before the owned checkout is dropped.
+        while join_set.join_next().await.is_some() {}
         review_manifest.stale = true;
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         crate::commands::deterministic_review::persist_manifest(&conn, &review_manifest, "stale")?;

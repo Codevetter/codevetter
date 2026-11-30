@@ -223,12 +223,8 @@ fn structural_match_from_value(
     rule: &AstGrepRule,
     fallback_file: &str,
 ) -> Option<StructuralEvidenceMatch> {
-    let file = value
-        .get("file")
-        .or_else(|| value.get("path"))
-        .and_then(Value::as_str)
-        .unwrap_or(fallback_file)
-        .to_string();
+    // Each scanner invocation targets one already selected repository file.
+    let file = fallback_file.to_string();
     let line = value
         .get("range")
         .and_then(|range| range.get("start"))

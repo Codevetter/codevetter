@@ -390,13 +390,24 @@ pub fn new_manifest(
     executor_id: String,
     units: Vec<ReviewUnit>,
 ) -> ReviewManifest {
+    let root = Path::new(&target.repository_root).to_path_buf();
+    new_manifest_from_checkout(run_id, target, executor_id, units, &root)
+}
+
+pub(super) fn new_manifest_from_checkout(
+    run_id: String,
+    target: ResolvedReviewTarget,
+    executor_id: String,
+    units: Vec<ReviewUnit>,
+    checkout: &Path,
+) -> ReviewManifest {
     let policy_fingerprint = digest(
         format!(
             "{}\0{}\0{}\0{}",
             REVIEW_MANIFEST_SCHEMA_VERSION,
             executor_id,
             UNIT_PROMPT_BYTES,
-            repository_rules_fingerprint(Path::new(&target.repository_root))
+            repository_rules_fingerprint(checkout)
         )
         .as_bytes(),
     );
@@ -432,11 +443,14 @@ pub fn new_manifest(
 }
 
 pub fn read_target_diff(target: &ResolvedReviewTarget) -> Result<String, String> {
-    git_diff(
-        Path::new(&target.repository_root),
-        &target.requested_range,
-        None,
-    )
+    read_target_diff_at(target, Path::new(&target.repository_root))
+}
+
+pub(super) fn read_target_diff_at(
+    target: &ResolvedReviewTarget,
+    root: &Path,
+) -> Result<String, String> {
+    git_diff(root, &target.requested_range, None)
 }
 
 pub fn read_unit_diff(target: &ResolvedReviewTarget, file_path: &str) -> Result<String, String> {
@@ -722,7 +736,7 @@ fn cleanup_unlinked_terminal_manifests(
     conn.execute(
         "DELETE FROM deterministic_review_runs
          WHERE review_id IS NULL
-           AND status IN ('completed','completed_with_limitations','failed','cancelled','abandoned')
+           AND status IN ('completed','completed_with_limitations','failed','cancelled','abandoned','stale')
            AND updated_at < ?1",
         params![updated_before],
     )
@@ -1032,6 +1046,10 @@ fn changed_file_statuses(root: &Path, range: &str) -> Result<Vec<(String, String
 
 fn git_diff(root: &Path, range: &str, path: Option<&str>) -> Result<String, String> {
     let mut args = diff_prefix(range)?;
+    args.splice(
+        1..1,
+        ["--no-ext-diff".to_string(), "--no-textconv".to_string()],
+    );
     if let Some(path) = path {
         args.push(path.to_string());
     }
@@ -1602,6 +1620,7 @@ mod tests {
         schema::run_migrations(&conn).expect("schema");
         for (run_id, review_id, status) in [
             ("old-unlinked", None, "failed"),
+            ("old-stale", None, "stale"),
             ("old-linked", Some("review-retained"), "completed"),
             ("old-active", None, "running"),
         ] {
@@ -1631,7 +1650,7 @@ mod tests {
 
         assert_eq!(
             cleanup_unlinked_terminal_manifests(&conn, "2026-06-01T00:00:00Z").expect("cleanup"),
-            1
+            2
         );
         let retained = conn
             .prepare("SELECT run_id FROM deterministic_review_runs ORDER BY run_id")

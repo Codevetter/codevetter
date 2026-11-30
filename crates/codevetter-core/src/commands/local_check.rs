@@ -21,8 +21,8 @@ use super::evidence_scope::{
 };
 use super::review::{run_cli_review_core_at, DetachedReviewSource};
 use super::spec_coverage::{
-    compose_spec_coverage, load_spec_packet, validate_selected_requirements, SpecCoverageReceipt,
-    SpecEvidenceReference, SpecExecutionOutcome,
+    compose_spec_coverage, load_committed_spec_packet, validate_selected_requirements,
+    SpecCoverageReceipt, SpecEvidenceReference, SpecExecutionOutcome,
 };
 use super::trex_preview::{resolve_scope_change, TrexChangeKind, TrexSourceReceipt};
 
@@ -676,7 +676,7 @@ async fn prepare_local_check(input: &LocalCheckInput) -> Result<PreparedLocalChe
         _ => "...",
     };
     let diff_range = format!("{}{separator}{}", source.base_sha, source.head_sha);
-    let spec_packet = load_spec_packet(&repo_path, &input.spec_paths)?;
+    let spec_packet = load_committed_spec_packet(&repo_path, &source.head_sha, &input.spec_paths)?;
     validate_selected_requirements(spec_packet.as_ref(), &input.selected_requirement_ids)?;
     let test_plan = discover_plan(&repo_text, &source, EvidenceScopeConsumer::Testing).await;
     let performance_plan = if input.skip_performance {
@@ -2313,9 +2313,12 @@ mod tests {
             "### Requirement: account-lockout\nLock after five failed attempts.\n",
         )
         .expect("spec");
-        let packet = load_spec_packet(repo.path(), &[PathBuf::from("docs/product.md")])
-            .expect("packet")
-            .expect("some packet");
+        let packet = super::super::spec_coverage::load_spec_packet(
+            repo.path(),
+            &[PathBuf::from("docs/product.md")],
+        )
+        .expect("packet")
+        .expect("some packet");
         let task = compose_review_task("Preserve authentication", Some(&packet));
         assert!(task.starts_with("Preserve authentication"));
         assert!(task.contains("[account-lockout] docs/product.md:1"));
