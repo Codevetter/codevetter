@@ -138,6 +138,7 @@ pub struct LocalCheckProgress {
 pub struct LocalCheckInput {
     pub repo_path: PathBuf,
     pub change: String,
+    pub expected_source: Option<String>,
     pub task: String,
     pub standards_pack: Option<String>,
     pub standards_context: Option<String>,
@@ -636,6 +637,12 @@ async fn prepare_local_check(input: &LocalCheckInput) -> Result<PreparedLocalChe
     }
     let repo_text = repo_path.to_string_lossy().into_owned();
     let source = resolve_scope_change(&repo_text, &input.change).await?;
+    if let Some(expected) = &input.expected_source {
+        let resolved = format!("{}..{}", source.base_sha, source.head_sha);
+        if *expected != resolved {
+            return Err("The source changed after planning. Plan the review again.".into());
+        }
+    }
     require_checked_out_head(&repo_path, &source.head_sha)?;
     let spec_packet = load_spec_packet(&repo_path, &input.spec_paths)?;
     validate_selected_requirements(spec_packet.as_ref(), &input.selected_requirement_ids)?;
@@ -1976,6 +1983,7 @@ mod tests {
         let mut input = LocalCheckInput {
             repo_path: repo.path().into(),
             change: "HEAD~1..HEAD".into(),
+            expected_source: None,
             task: "Preserve persistence".into(),
             standards_pack: None,
             standards_context: None,

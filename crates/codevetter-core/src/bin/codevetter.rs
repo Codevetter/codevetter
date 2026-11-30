@@ -149,6 +149,7 @@ Options:
   --preflight      Validate source, specs, and targets without model or project execution
   --progress-json  Stream versioned progress JSON lines to stderr (requires --json)
   --request-id <id>  Correlate the versioned command, progress, cancellation, and receipt
+  --expect-source <base-sha>..<head-sha>  Require the source resolved by an earlier plan
   --spec <path>    Repo-relative Markdown spec (repeatable)
   --requirement <id>  Requirement id explicitly bound to correctness (repeatable)
   --agent <name>   Review executor: codex (default), claude, gemini, or cross (Claude + Codex); fix executor: codex, claude, or gemini
@@ -248,6 +249,7 @@ struct TrexArguments {
 struct CheckArguments {
     repo_path: PathBuf,
     change: String,
+    expected_source: Option<String>,
     task: String,
     spec_paths: Vec<PathBuf>,
     selected_requirement_ids: Vec<String>,
@@ -2156,6 +2158,7 @@ async fn run_check(arguments: CheckArguments) -> Result<i32, String> {
     let input = LocalCheckInput {
         repo_path: arguments.repo_path,
         change: arguments.change,
+        expected_source: arguments.expected_source,
         task: arguments.task,
         standards_pack,
         standards_context,
@@ -3964,6 +3967,7 @@ fn parse_check(
     let mut repo_path = None;
     let mut pull_request = None;
     let mut range = None;
+    let mut expected_source = None;
     let mut task = None;
     let mut spec_paths = Vec::new();
     let mut selected_requirement_ids = Vec::new();
@@ -3988,6 +3992,9 @@ fn parse_check(
             "--repo" => repo_path = Some(PathBuf::from(required_value(&mut arguments, "--repo")?)),
             "--pr" => pull_request = Some(required_value(&mut arguments, "--pr")?),
             "--range" => range = Some(required_value(&mut arguments, "--range")?),
+            "--expect-source" => {
+                expected_source = Some(required_value(&mut arguments, "--expect-source")?)
+            }
             "--task" => task = Some(required_value(&mut arguments, "--task")?),
             "--preflight" => preflight = true,
             "--skip-performance" => skip_performance = true,
@@ -4055,6 +4062,7 @@ fn parse_check(
     Ok(CliCommand::Check(Box::new(CheckArguments {
         repo_path: repo_path.unwrap_or_else(|| cwd.to_path_buf()),
         change,
+        expected_source,
         task: task.ok_or_else(|| "--task is required".to_string())?,
         spec_paths,
         selected_requirement_ids,

@@ -29,8 +29,11 @@ fn focused_review_executes_correctness_skips_measurement_and_blocks_recursive_re
     let root = tempfile::tempdir().expect("fixture");
     let repo = root.path().join("repo");
     let bin = root.path().join("bin");
+    let shadow = root.path().join("shadow");
     std::fs::create_dir_all(repo.join("test")).unwrap();
     std::fs::create_dir(&bin).unwrap();
+    std::fs::create_dir(&shadow).unwrap();
+    std::fs::write(shadow.join("codex"), "not executable").unwrap();
     std::fs::write(repo.join("source.mjs"), "export const value = 1;\n").unwrap();
     std::fs::write(repo.join("test/source.test.mjs"),
         "import test from 'node:test'; import assert from 'node:assert/strict'; import {value} from '../source.mjs'; test('candidate value', () => assert.equal(value, 2));\n").unwrap();
@@ -61,7 +64,7 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
     )
     .unwrap();
     std::fs::set_permissions(&unexpected, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+    let path = std::env::join_paths([shadow, bin].into_iter().chain(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     )))
     .unwrap();
@@ -89,7 +92,18 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
             ]);
         cmd
     };
-    let output = command().output().expect("focused check");
+    let plan = command().arg("--preflight").output().expect("check plan");
+    assert!(plan.status.success());
+    let plan: Value = serde_json::from_slice(&plan.stdout).expect("canonical plan");
+    let planned_source = format!(
+        "{}..{}",
+        plan["source"]["base_sha"].as_str().unwrap(),
+        plan["source"]["head_sha"].as_str().unwrap()
+    );
+    let output = command()
+        .args(["--expect-source", &planned_source])
+        .output()
+        .expect("focused check");
     assert!(
         output.status.success(),
         "stdout={} stderr={}",
@@ -140,5 +154,15 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
         !fix_data.exists(),
         "guard must precede database/worktree creation"
     );
+    assert_eq!(std::fs::read(&calls).unwrap(), prior_calls);
+
+    std::fs::write(repo.join("source.mjs"), "export const value = 3;\n").unwrap();
+    git(&repo, &["commit", "-am", "moved head"]);
+    let stale_plan = command()
+        .args(["--expect-source", &planned_source])
+        .output()
+        .unwrap();
+    assert!(!stale_plan.status.success());
+    assert!(String::from_utf8_lossy(&stale_plan.stderr).contains("source changed after planning"));
     assert_eq!(std::fs::read(&calls).unwrap(), prior_calls);
 }

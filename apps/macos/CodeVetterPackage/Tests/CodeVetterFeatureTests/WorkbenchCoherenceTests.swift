@@ -89,6 +89,9 @@ import Testing
     model.reviewAgent = "claude"
     model.specPaths = ["spec.md"]
     #expect(model.reviewAgent == "codex")
+    model.reviewAgent = "claude"
+    model.selectedRequirementIDs = ["requirement-1"]
+    #expect(model.reviewAgent == "codex")
     model.reviewAgent = "cross"
     model.repositoryPath = "/fixture/two"
     #expect(model.reviewAgent == "codex")

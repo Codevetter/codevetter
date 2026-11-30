@@ -122,8 +122,11 @@ pub(crate) fn resolve_cli_path(name: &str) -> String {
     if let Ok(path_var) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path_var) {
             let candidate = dir.join(name);
-            if candidate.is_file() {
-                return candidate.to_string_lossy().into_owned();
+            if is_executable_file(&candidate) {
+                return std::path::absolute(&candidate)
+                    .unwrap_or(candidate)
+                    .to_string_lossy()
+                    .into_owned();
             }
         }
     }
@@ -140,7 +143,7 @@ pub(crate) fn resolve_cli_path(name: &str) -> String {
             format!("/usr/local/bin/{name}"),
         ];
         for c in fallbacks {
-            if std::path::Path::new(&c).is_file() {
+            if is_executable_file(std::path::Path::new(&c)) {
                 return c;
             }
         }
@@ -148,6 +151,19 @@ pub(crate) fn resolve_cli_path(name: &str) -> String {
 
     // Give up — let Command::new fail with its usual error
     name.to_string()
+}
+
+pub(crate) fn is_executable_file(path: &std::path::Path) -> bool {
+    let Ok(metadata) = path.metadata() else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    metadata.is_file()
 }
 
 fn read_repo_conventions(repo_path: &str) -> String {

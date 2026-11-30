@@ -25,7 +25,7 @@ use crate::agent::types::AgentStep;
 use crate::db::queries;
 use crate::DbState;
 
-use super::review::resolve_agent_cli_path;
+use super::review::{is_executable_file, resolve_agent_cli_path};
 
 const STEP_EVENT: &str = "sandbox:step";
 
@@ -186,6 +186,14 @@ async fn run_branch_sandbox_with_emitter(
     emit: SandboxStepEmitter,
 ) -> Result<SandboxRunResult, String> {
     let synthesis_args = sandbox_synthesis_args(&input.options.provider)?;
+    let executable = resolve_agent_cli_path(&input.options.provider)?;
+    let executable = std::path::absolute(&executable).map_err(|error| error.to_string())?;
+    if !is_executable_file(&executable) {
+        return Err(format!(
+            "Sandbox agent executor `{}` is unavailable.",
+            input.options.provider
+        ));
+    }
     let started = Instant::now();
     let run_id = uuid::Uuid::new_v4().to_string();
 
@@ -283,7 +291,8 @@ async fn run_branch_sandbox_with_emitter(
             max_steps: input.options.max_steps.or(Some(12)),
             project_dir: None, // server is already up; don't re-launch
         };
-        let brain = CliBrain::new(input.options.provider.clone(), None);
+        let brain = CliBrain::new(input.options.provider.clone(), None)
+            .with_working_directory(worktree_path.clone());
         let emit_agent = emit.clone();
         let result = run_with_brain(agent_input, brain, move |step| {
             emit_agent(SandboxStep::Agent { step: step.clone() });
@@ -321,8 +330,9 @@ async fn run_branch_sandbox_with_emitter(
         detail: Some("asking model for verdict".into()),
     });
     let synth = synthesize_verdict(
-        &input.options.provider,
+        &executable,
         synthesis_args,
+        &worktree_path,
         &input.branch,
         &agent_steps,
         test_result.as_ref(),
@@ -751,15 +761,15 @@ fn sandbox_synthesis_args(provider: &str) -> Result<&'static [&'static str], Str
 }
 
 async fn synthesize_verdict(
-    provider: &str,
+    executable: &Path,
     args: &[&str],
+    worktree: &Path,
     branch: &str,
     agent_steps: &[AgentStep],
     test_result: Option<&TestRunResult>,
 ) -> Result<Synthesis, String> {
     let prompt = build_synthesis_prompt(branch, agent_steps, test_result);
-    let program = resolve_agent_cli_path(provider)?;
-    let raw = spawn_oneshot(&program, args, &prompt).await?;
+    let raw = spawn_oneshot(executable, args, worktree, &prompt).await?;
     parse_synthesis(&raw)
 }
 
@@ -852,15 +862,21 @@ Findings should ONLY be things execution revealed that pure inspection could not
     )
 }
 
-async fn spawn_oneshot(cmd: &str, args: &[&str], prompt: &str) -> Result<String, String> {
+async fn spawn_oneshot(
+    program: &Path,
+    args: &[&str],
+    worktree: &Path,
+    prompt: &str,
+) -> Result<String, String> {
     use tokio::io::AsyncWriteExt;
-    let mut child = Command::new(cmd)
+    let mut child = Command::new(program)
         .args(args)
+        .current_dir(worktree)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| format!("spawn {cmd}: {e}"))?;
+        .map_err(|e| format!("spawn {}: {e}", program.display()))?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin
             .write_all(prompt.as_bytes())
@@ -871,9 +887,13 @@ async fn spawn_oneshot(cmd: &str, args: &[&str], prompt: &str) -> Result<String,
     let out = child
         .wait_with_output()
         .await
-        .map_err(|e| format!("wait {cmd}: {e}"))?;
+        .map_err(|e| format!("wait {}: {e}", program.display()))?;
     if !out.status.success() {
-        return Err(format!("{cmd} exit {:?}", out.status.code()));
+        return Err(format!(
+            "{} exit {:?}",
+            program.display(),
+            out.status.code()
+        ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
@@ -1050,6 +1070,19 @@ mod tests {
                 .await
                 .unwrap_err();
         assert!(error.contains("Unsupported sandbox agent executor"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn synthesis_child_uses_the_candidate_worktree() {
+        let worktree = tempfile::tempdir().unwrap();
+        let output = spawn_oneshot(Path::new("/bin/pwd"), &[], worktree.path(), "")
+            .await
+            .unwrap();
+        assert_eq!(
+            Path::new(output.trim()).canonicalize().unwrap(),
+            worktree.path().canonicalize().unwrap()
+        );
     }
 
     #[tokio::test]

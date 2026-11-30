@@ -67,7 +67,9 @@ public final class WorkbenchModel {
   public var specPaths: [String] = [] {
     didSet { if specPaths != oldValue { reviewAgent = "codex" } }
   }
-  public var selectedRequirementIDs: Set<String> = []
+  public var selectedRequirementIDs: Set<String> = [] {
+    didSet { if selectedRequirementIDs != oldValue { reviewAgent = "codex" } }
+  }
   public var specIssue: String?
   public var verificationState: VerificationState = .ready
   public var statusMessage = "Select a repository and describe the intended behavior."
@@ -87,7 +89,9 @@ public final class WorkbenchModel {
   public var fixPacketReceipt: AgentFixPacketReceipt?
   public var fixPacketLoading = false
   public var fixPacketIssue: String?
-  public var fixAttemptAgent = "codex"
+  public var fixAttemptAgent = "codex" {
+    didSet { if fixAttemptAgent != oldValue { fixAttemptConfirmed = false } }
+  }
   public var fixAttemptConfirmed = false
   public var fixAttemptDiscardConfirmed = false
   public var fixAttemptReceipt: FixAttemptReceipt?
@@ -949,6 +953,9 @@ public final class WorkbenchModel {
   public func executeFixAttempt() {
     guard let packet = fixPacketReceipt, canExecuteFixAttempt else { return }
     let selected = fixPacketSelectedFindingIDs.sorted()
+    let agent = fixAttemptAgent
+    fixAttemptAgent = "codex"
+    fixAttemptConfirmed = false
     fixAttemptLoading = true
     fixAttemptIssue = nil
     fixAttemptReceipt = nil
@@ -963,7 +970,7 @@ public final class WorkbenchModel {
         let attempt = try await runner.executeFixAttempt(
           runID: packet.runID,
           findingIDs: selected,
-          agent: fixAttemptAgent
+          agent: agent
         )
         guard !Task.isCancelled else { return }
         fixAttemptReceipt = attempt
@@ -2905,7 +2912,8 @@ public final class WorkbenchModel {
       task: task,
       reviewAgent: reviewAgent,
       specPaths: specPaths,
-      selectedRequirementIDs: selectedRequirementIDs.sorted()
+      selectedRequirementIDs: selectedRequirementIDs.sorted(),
+      expectedSource: preflight ? nil : preflightReceipt?.source
     )
     // A review's explicit executor selection only authorizes this execution.
     if !preflight { reviewAgent = "codex" }
@@ -2989,6 +2997,7 @@ public final class WorkbenchModel {
 
   private func resetFixAttempt() {
     fixAttemptTask?.cancel()
+    fixAttemptAgent = "codex"
     fixAttemptConfirmed = false
     fixAttemptDiscardConfirmed = false
     fixAttemptReceipt = nil
