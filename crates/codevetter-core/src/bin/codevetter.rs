@@ -151,7 +151,7 @@ Options:
   --request-id <id>  Correlate the versioned command, progress, cancellation, and receipt
   --spec <path>    Repo-relative Markdown spec (repeatable)
   --requirement <id>  Requirement id explicitly bound to correctness (repeatable)
-  --agent <name>   Review executor: codex (default), claude, gemini, or cross (Claude + Codex); fix executor: claude or codex
+  --agent <name>   Review executor: codex (default), claude, gemini, or cross (Claude + Codex); fix executor: codex, claude, or gemini
   --test-adapter <adapter>  Explicit correctness adapter
   --test-target <path>      Explicit correctness target
   --test-name <name>        Optional exact correctness test name

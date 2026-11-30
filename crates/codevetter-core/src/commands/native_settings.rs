@@ -143,7 +143,7 @@ const DEFINITIONS: &[NativeSettingDefinition] = &[
         "default_adapter",
         "agents",
         "Default Adapter",
-        "Preferred coding-agent adapter for new work.",
+        "Preferred adapter shown in onboarding. Choose the executor for each review.",
         NativeSettingKind::Choice,
         DEFAULT_AGENT_EXECUTOR,
         ADAPTERS,
