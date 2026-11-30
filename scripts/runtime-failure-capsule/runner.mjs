@@ -136,20 +136,7 @@ export async function runClosedAdapter({
     zeroEgress:
       zeroEgress && ['node-test', 'node-script', 'vitest', 'playwright'].includes(adapter),
   });
-  const ownedCommand = governedCommand(command, executionPlan);
-  const launch = (args) =>
-    runOwnedProcess({
-      program: ownedCommand.program,
-      args,
-      cwd: command.cwd,
-      environment,
-      timeoutMs: timeout,
-    });
-  const vitestJson =
-    adapter === 'vitest' && (vitestReporter ?? (profileDirectory ? 'verbose' : 'json')) === 'json';
-  const execution = vitestJson
-    ? await runVitestJson(launch, ownedCommand.args)
-    : await launch(ownedCommand.args);
+  const execution = await executeAdapterCommand(command, executionPlan, environment, timeout);
   return {
     ...execution,
     coverageContext,
@@ -160,13 +147,26 @@ export async function runClosedAdapter({
     scope: { target: scope.relative, name: name ?? null },
     command: {
       executable_identity: command.executableIdentity,
-      arguments: vitestJson
-        ? [...command.publicArguments, '--outputFile=<owned-temp>']
-        : command.publicArguments,
+      arguments: command.publicArguments,
       working_directory: command.workingDirectory,
     },
     environmentValues: Object.values(environment),
   };
+}
+
+function executeAdapterCommand(command, executionPlan, environment, timeoutMs) {
+  const ownedCommand = governedCommand(command, executionPlan);
+  const launch = (args) =>
+    runOwnedProcess({
+      program: ownedCommand.program,
+      args,
+      cwd: command.cwd,
+      environment,
+      timeoutMs,
+    });
+  return command.captureVitestJson
+    ? runVitestJson(launch, ownedCommand.args)
+    : launch(ownedCommand.args);
 }
 
 async function runVitestJson(launch, args) {
@@ -281,53 +281,14 @@ async function buildCommand({
     return command(root, process.execPath, args, `node:${process.version}`, args);
   }
   if (adapter === 'vitest') {
-    const executable = await localExecutable(
+    return vitestCommand({
       root,
-      dirname(scope.absolute),
-      'node_modules/vitest/vitest.mjs'
-    );
-    const runnerArguments = [
-      'run',
-      scope.relative,
-      `--reporter=${vitestReporter ?? (profileDirectory ? 'verbose' : 'json')}`,
-    ];
-    const projectRoot = await nestedVitestRoot(root, dirname(scope.absolute));
-    if (projectRoot) runnerArguments.push(`--root=${projectRoot}`);
-    if (exactPattern) {
-      runnerArguments.push('--testNamePattern', `(?:^| )${escapeRegExp(name)}$`);
-    }
-    const publicArguments = [...runnerArguments];
-    if (profileDirectory) {
-      runnerArguments.push('--pool=forks', '--maxWorkers=1', '--no-file-parallelism');
-      publicArguments.push('--pool=forks', '--maxWorkers=1', '--no-file-parallelism');
-    }
-    if (coverageDirectory) {
-      runnerArguments.push(
-        '--coverage.enabled=true',
-        '--coverage.provider=v8',
-        '--coverage.reporter=json',
-        `--coverage.reportsDirectory=${coverageDirectory}`,
-        '--coverage.thresholds.lines=0',
-        '--coverage.thresholds.functions=0',
-        '--coverage.thresholds.statements=0',
-        '--coverage.thresholds.branches=0'
-      );
-      publicArguments.push(
-        '--coverage.enabled=true',
-        '--coverage.provider=v8',
-        '--coverage.reporter=json',
-        '--coverage.reportsDirectory=<owned-temp>',
-        '--coverage.thresholds.lines=0',
-        '--coverage.thresholds.functions=0',
-        '--coverage.thresholds.statements=0',
-        '--coverage.thresholds.branches=0'
-      );
-    }
-    const nodeArguments = profileDirectory
-      ? ['--cpu-prof', `--cpu-prof-dir=${profileDirectory}`]
-      : [];
-    const args = [...nodeArguments, executable, ...runnerArguments];
-    return command(root, process.execPath, args, 'local:vitest', publicArguments);
+      scope,
+      name,
+      profileDirectory,
+      coverageDirectory,
+      vitestReporter,
+    });
   }
   if (adapter === 'playwright') {
     const executable = await localExecutable(
@@ -390,6 +351,65 @@ async function buildCommand({
     return command(packageDirectory, 'go', args, 'path:go', publicArguments, workingDirectory);
   }
   throw new Error(`unsupported adapter: ${adapter}`);
+}
+
+async function vitestCommand({
+  root,
+  scope,
+  name,
+  profileDirectory,
+  coverageDirectory,
+  vitestReporter,
+}) {
+  const executable = await localExecutable(
+    root,
+    dirname(scope.absolute),
+    'node_modules/vitest/vitest.mjs'
+  );
+  const reporter = vitestReporter ?? (profileDirectory ? 'verbose' : 'json');
+  const runnerArguments = ['run', scope.relative, `--reporter=${reporter}`];
+  const projectRoot = await nestedVitestRoot(root, dirname(scope.absolute));
+  if (projectRoot) runnerArguments.push(`--root=${projectRoot}`);
+  if (name) {
+    runnerArguments.push('--testNamePattern', `(?:^| )${escapeRegExp(name)}$`);
+  }
+  const publicArguments = [...runnerArguments];
+  if (profileDirectory) {
+    runnerArguments.push('--pool=forks', '--maxWorkers=1', '--no-file-parallelism');
+    publicArguments.push('--pool=forks', '--maxWorkers=1', '--no-file-parallelism');
+  }
+  if (coverageDirectory) {
+    runnerArguments.push(
+      '--coverage.enabled=true',
+      '--coverage.provider=v8',
+      '--coverage.reporter=json',
+      `--coverage.reportsDirectory=${coverageDirectory}`,
+      '--coverage.thresholds.lines=0',
+      '--coverage.thresholds.functions=0',
+      '--coverage.thresholds.statements=0',
+      '--coverage.thresholds.branches=0'
+    );
+    publicArguments.push(
+      '--coverage.enabled=true',
+      '--coverage.provider=v8',
+      '--coverage.reporter=json',
+      '--coverage.reportsDirectory=<owned-temp>',
+      '--coverage.thresholds.lines=0',
+      '--coverage.thresholds.functions=0',
+      '--coverage.thresholds.statements=0',
+      '--coverage.thresholds.branches=0'
+    );
+  }
+  const nodeArguments = profileDirectory
+    ? ['--cpu-prof', `--cpu-prof-dir=${profileDirectory}`]
+    : [];
+  const args = [...nodeArguments, executable, ...runnerArguments];
+  const captureVitestJson = reporter === 'json';
+  if (captureVitestJson) publicArguments.push('--outputFile=<owned-temp>');
+  return {
+    ...command(root, process.execPath, args, 'local:vitest', publicArguments),
+    captureVitestJson,
+  };
 }
 
 function nodeTestCommand(root, scope, exactPattern) {
