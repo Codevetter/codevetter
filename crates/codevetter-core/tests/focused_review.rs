@@ -46,7 +46,12 @@ fn focused_review_executes_correctness_skips_measurement_and_blocks_recursive_re
         "import test from 'node:test'; import assert from 'node:assert/strict'; import {value} from '../source.mjs'; test('changed test', () => assert.equal(value, 1));\n").unwrap();
     std::fs::write(
         repo.join("test/source.skipped.test.mjs"),
-        "import test from 'node:test'; test.skip('source check is disabled', () => {});\n",
+        "import test from 'node:test'; import '../source.mjs'; test.skip('source check is disabled', () => {});\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("test/source.unrelated.test.mjs"),
+        "import test from 'node:test'; // import '../source.mjs';\ntest('unrelated failure', () => { throw new Error('unrelated'); });\n",
     )
     .unwrap();
     std::fs::write(repo.join("test/source.performance.test.mjs"),
@@ -70,7 +75,7 @@ fn focused_review_executes_correctness_skips_measurement_and_blocks_recursive_re
 
     // A local fixture executor verifies the worker role without any provider call.
     let calls = root.path().join("provider-calls");
-    let fake = bin.join("claude");
+    let fake = bin.join("codex");
     std::fs::write(&fake, r#"#!/bin/sh
 [ "$CODEVETTER_REVIEWER" = "1" ] || exit 19
 printf 'called\n' >> "$CODEVETTER_TEST_CALLS"
@@ -102,7 +107,7 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
                 "test/source.test.mjs",
                 "--skip-performance",
                 "--agent",
-                "claude",
+                "codex",
                 "--json",
             ]);
         cmd
@@ -227,7 +232,7 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
             "--finding",
             "fixture-finding",
             "--agent",
-            "claude",
+            "codex",
             "--confirm-run",
             "--json",
         ])

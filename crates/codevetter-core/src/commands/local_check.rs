@@ -16,8 +16,8 @@ use crate::{db, DbState};
 
 use super::cross_review;
 use super::evidence_scope::{
-    priority_source_path, resolve_evidence_scope, EvidenceScopeCandidate, EvidenceScopeConsumer,
-    EvidenceScopeInput, EvidenceScopeKind, EvidenceScopePlan,
+    resolve_evidence_scope, test_imports_changed_source, EvidenceScopeCandidate,
+    EvidenceScopeConsumer, EvidenceScopeInput, EvidenceScopeKind, EvidenceScopePlan,
 };
 use super::review::run_cli_review_core;
 use super::spec_coverage::{
@@ -1157,11 +1157,6 @@ fn select_independent_correctness(
             candidate.adapter == "node-test"
                 && !candidate.target.chars().any(char::is_control)
                 && !dedicated_performance_candidate(candidate)
-                && candidate.confidence_milli >= 750
-                && candidate
-                    .source_paths
-                    .iter()
-                    .any(|path| priority_source_path(path))
                 && !source.changed_paths.contains(&candidate.target)
                 && !primary.is_some_and(|target| {
                     target.adapter == candidate.adapter
@@ -1186,7 +1181,10 @@ fn select_independent_correctness(
             .ok()?;
             let (metadata, _) = entry.split_once('\t')?;
             let (mode, blob) = metadata.split_once(" blob ")?;
-            if !matches!(mode, "100644" | "100755") || !matches_base_test(repo, &target, blob) {
+            if !matches!(mode, "100644" | "100755")
+                || !matches_base_test(repo, &target, blob)
+                || !test_imports_changed_source(repo, &target.target, &source.changed_paths)
+            {
                 return None;
             }
             Some(IndependentCorrectnessTarget {
