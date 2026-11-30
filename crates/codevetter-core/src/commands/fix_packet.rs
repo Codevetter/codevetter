@@ -274,25 +274,41 @@ pub fn load_local_check_receipt(
 
 fn collect_evidence(receipt: &Value, review_evidence: &Value) -> Vec<FixPacketEvidence> {
     let mut rows = Vec::new();
-    for stage in ["correctness", "performance"] {
-        let Some(value) = receipt.pointer(&format!("/stages/{stage}")) else {
-            continue;
-        };
+    let stages = ["correctness", "performance"]
+        .into_iter()
+        .filter_map(|stage| Some((stage, receipt.get("stages")?.get(stage)?)));
+    let independent = receipt
+        .get("independent_correctness")
+        .and_then(Value::as_array);
+    let has_independent = independent.is_some_and(|tests| !tests.is_empty());
+    let independent = independent
+        .into_iter()
+        .flatten()
+        .take(2)
+        .map(|stage| ("independent_correctness", stage));
+    for (stage, value) in stages.chain(independent) {
         let status = string(value, "status").unwrap_or("unavailable");
-        let target = value.get("target");
-        let label = target
+        let mut label = value
+            .get("target")
             .and_then(|target| {
                 let adapter = string(target, "adapter")?;
                 let path = string(target, "target")?;
                 Some(format!("{adapter} · {path}"))
             })
             .unwrap_or_else(|| format!("{stage} stage"));
+        if stage == "correctness" && has_independent {
+            label.push_str(" (with base-revision tests)");
+        }
         rows.push(FixPacketEvidence {
             kind: stage.into(),
             status: status.into(),
             label,
             artifact: None,
-            qualification: "versioned local-check stage".into(),
+            qualification: if stage == "independent_correctness" {
+                "base-revision test".into()
+            } else {
+                "versioned local-check stage".into()
+            },
         });
     }
     for qa in review_evidence
@@ -470,6 +486,9 @@ mod tests {
                 "correctness":{"status":"failed","target":{"adapter":"vitest","target":"src/cart.test.ts"}},
                 "performance":{"status":"no_confidence","target":null}
             },
+            "independent_correctness":[
+                {"status":"passed","target":{"adapter":"node-test","target":"test/cart.acceptance.test.mjs"}}
+            ],
             "spec_coverage":{"requirements":[{"title":"Discounted total","text":"Charge the post-discount amount.","supplied_to_review":true,"selected_for_execution":true}]},
             "limitations":["No performance workload matched."]
         });
@@ -493,6 +512,12 @@ mod tests {
             .iter()
             .any(|row| row.kind == "synthetic_qa" && row.status == "passed"));
         assert!(packet.markdown.contains("Use discounted total."));
+        assert!(packet
+            .markdown
+            .contains("vitest · src/cart.test.ts (with base-revision tests)"));
+        assert!(packet
+            .markdown
+            .contains("node-test · test/cart.acceptance.test.mjs"));
         assert!(packet
             .markdown
             .contains("not proof that a proposed fix is correct"));

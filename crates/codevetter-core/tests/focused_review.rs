@@ -1,5 +1,8 @@
 #![cfg(all(unix, feature = "browser-agent"))]
 
+use codevetter_core::commands::local_check::{
+    rerun_fix_correctness, LocalCheckReceipt, LocalCheckStatus,
+};
 use serde_json::Value;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -36,8 +39,30 @@ fn focused_review_executes_correctness_skips_measurement_and_blocks_recursive_re
     std::fs::create_dir(&shadow).unwrap();
     std::fs::write(shadow.join("codex"), "not executable").unwrap();
     std::fs::write(repo.join("source.mjs"), "export const value = 1;\n").unwrap();
-    std::fs::write(repo.join("test/source.test.mjs"),
-        "import test from 'node:test'; import assert from 'node:assert/strict'; import {value} from '../source.mjs'; test('candidate value', () => assert.equal(value, 2));\n").unwrap();
+    std::fs::write(
+        repo.join("visibility.mjs"),
+        "export const visibility = 'hidden';\n",
+    )
+    .unwrap();
+    std::fs::write(repo.join("test/source.acceptance.test.mjs"),
+        "import test from 'node:test'; import assert from 'node:assert/strict'; import {value} from '../source.mjs'; import {visibility} from '../visibility.mjs'; test('value and visibility across modules', () => assert.deepEqual([value, visibility], [2, 'visible']));\n").unwrap();
+    std::fs::write(repo.join("test/source.changed.test.mjs"),
+        "import test from 'node:test'; import assert from 'node:assert/strict'; import {value} from '../source.mjs'; test('changed test', () => assert.equal(value, 1));\n").unwrap();
+    std::fs::write(
+        repo.join("test/source.skipped.test.mjs"),
+        "import test from 'node:test'; import '../source.mjs'; test.skip('source check is disabled', () => {});\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("test/source.comment-only.test.mjs"),
+        "import test from 'node:test'; // import '../source.mjs';\ntest('unrelated failure', () => { throw new Error('unrelated'); });\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("test/source.dynamic.test.mjs"),
+        "import test from 'node:test'; import assert from 'node:assert/strict';\nconst modulePath = '../visibility.mjs';\ntest('dynamic owner check', async () => assert.equal((await import(modulePath)).visibility, 'visible'));\n",
+    )
+    .unwrap();
     std::fs::write(repo.join("test/source.performance.test.mjs"),
         "import {writeFileSync} from 'node:fs'; writeFileSync('PERF_RAN', 'unexpected'); throw new Error('must not profile');\n").unwrap();
     git(&repo, &["init", "--initial-branch", "main"]);
@@ -61,7 +86,15 @@ fn focused_review_executes_correctness_skips_measurement_and_blocks_recursive_re
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-m", "baseline"]);
     std::fs::write(repo.join("source.mjs"), "export const value = 2;\n").unwrap();
-    git(&repo, &["add", "source.mjs"]);
+    std::fs::write(
+        repo.join("visibility.mjs"),
+        "export const visibility = 'visible';\n",
+    )
+    .unwrap();
+    let happy_path = "import test from 'node:test'; import assert from 'node:assert/strict'; import {value} from '../source.mjs'; test('happy path', () => assert.ok(value > 0));\n";
+    std::fs::write(repo.join("test/source.test.mjs"), happy_path).unwrap();
+    std::fs::write(repo.join("test/source.changed.test.mjs"), happy_path).unwrap();
+    git(&repo, &["add", "."]);
     git(&repo, &["commit", "-m", "candidate"]);
     git(&repo, &["config", "diff.context", "0"]);
 
@@ -114,7 +147,7 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
         &std::env::var_os("PATH").unwrap_or_default(),
     )))
     .unwrap();
-    let command = || {
+    let command = |range| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_codevetter"));
         // This isolated author fixture uses only the fake executor above. The
         // blocked cases explicitly restore the worker marker below.
@@ -127,7 +160,7 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
             .args([
                 "check",
                 "--range",
-                "HEAD^..HEAD",
+                range,
                 "--task",
                 "Preserve the candidate value",
                 "--test-adapter",
@@ -139,10 +172,40 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
             ]);
         cmd
     };
-    let plan = command().arg("--preflight").output().expect("check plan");
-    assert!(plan.status.success());
-    let plan: Value = serde_json::from_slice(&plan.stdout).expect("canonical plan");
-    let approved_spec = command()
+    let preflight = command("HEAD^..HEAD").arg("--preflight").output().unwrap();
+    assert!(preflight.status.success());
+    let preflight: Value = serde_json::from_slice(&preflight.stdout).unwrap();
+    let planned = preflight["independent_correctness_targets"]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        planned.len(),
+        2,
+        "skip changed tests and the performance test"
+    );
+    assert_eq!(
+        planned[0]["target"]["target"],
+        "test/source.acceptance.test.mjs"
+    );
+    assert_eq!(planned[0]["target"]["source"], "base_revision");
+    assert_eq!(
+        planned[1]["target"]["target"],
+        "test/source.skipped.test.mjs"
+    );
+    assert!(!calls.exists(), "preflight must not execute the review");
+    let invalid = command("HEAD^..HEAD")
+        .args([
+            "--preflight",
+            "--base-test-target",
+            "test/source.changed.test.mjs",
+        ])
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("unchanged bytes"));
+
+    let plan = &preflight;
+    let approved_spec = command("HEAD^..HEAD")
         .env("GIT_DIR", root.path().join("unrelated-git-dir"))
         .env("GIT_WORK_TREE", root.path().join("shadow"))
         .args([
@@ -160,14 +223,14 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
         approved_spec["spec_coverage"]["sources"][0]["path"],
         "approved.md"
     );
-    let rejected_spec = command()
+    let rejected_spec = command("HEAD^..HEAD")
         .args(["--preflight", "--spec", "ignored.md"])
         .output()
         .unwrap();
     assert!(!rejected_spec.status.success());
     assert!(String::from_utf8_lossy(&rejected_spec.stderr).contains("approved commit"));
     assert!(!calls.exists());
-    let backslash_spec = command()
+    let backslash_spec = command("HEAD^..HEAD")
         .args(["--preflight", "--spec", "draft\\approved.md"])
         .output()
         .unwrap();
@@ -180,7 +243,7 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
     );
     let ready = root.path().join("review-checkout");
     let resume = root.path().join("resume-review");
-    let child = command()
+    let child = command("HEAD^..HEAD")
         .args(["--expect-source", &planned_source])
         .env("CV_REVIEW_READY", &ready)
         .env("CV_REVIEW_RESUME", &resume)
@@ -227,16 +290,90 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
     );
     assert_eq!(receipt["verdict"], "passed_with_limits");
     assert_eq!(receipt["stages"]["correctness"]["status"], "passed");
+    assert_eq!(receipt["independent_correctness"][0]["status"], "passed");
+    assert_eq!(
+        receipt["independent_correctness"][0]["base_blob"],
+        planned[0]["base_blob"]
+    );
+    assert_eq!(
+        receipt["independent_correctness"][1]["status"],
+        "no_confidence"
+    );
     assert_eq!(receipt["stages"]["review"]["evidence"]["agent"], "codex");
     assert_eq!(receipt["stages"]["review"]["evidence"]["findings_count"], 0);
     assert_eq!(receipt["stages"]["performance"]["status"], "skipped");
     assert_eq!(receipt["stages"]["optimization"]["status"], "skipped");
     assert!(receipt["stages"]["performance"]["target"].is_null());
     assert!(!repo.join("PERF_RAN").exists());
+    std::fs::write(
+        repo.join("visibility.mjs"),
+        "export const visibility = 'default';\n",
+    )
+    .unwrap();
+    git(&repo, &["add", "visibility.mjs"]);
+    git(&repo, &["commit", "-m", "regress visibility"]);
+    let wrong = command("HEAD~2..HEAD").output().unwrap();
+    assert_eq!(wrong.status.code(), Some(1));
+    let receipt: Value = serde_json::from_slice(&wrong.stdout).unwrap();
+    assert_eq!(receipt["verdict"], "failed");
+    assert_eq!(receipt["stages"]["review"]["status"], "completed");
+    assert_eq!(
+        receipt["stages"]["correctness"]["evidence"]["terminal"]["exit_code"],
+        0
+    );
+    assert_eq!(receipt["stages"]["correctness"]["status"], "failed");
+    assert_eq!(receipt["independent_correctness"][0]["status"], "failed");
+    assert_eq!(
+        receipt["independent_correctness"][0]["base_blob"],
+        planned[0]["base_blob"]
+    );
+    assert_eq!(
+        receipt["independent_correctness"][0]["evidence"]["capture"]["selection"]["failed_tests"],
+        1
+    );
+
+    let explicit = command("HEAD~2..HEAD")
+        .args(["--base-test-target", "test/source.dynamic.test.mjs"])
+        .output()
+        .unwrap();
+    assert_eq!(explicit.status.code(), Some(1));
+    let explicit: Value = serde_json::from_slice(&explicit.stdout).unwrap();
+    assert_eq!(explicit["stages"]["correctness"]["status"], "failed");
+    assert_eq!(
+        explicit["independent_correctness"][0]["target"]["source"],
+        "base_revision_explicit"
+    );
+    assert_eq!(explicit["independent_correctness"][0]["status"], "failed");
+
+    let failed_run: LocalCheckReceipt = serde_json::from_value(receipt).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let recheck = || runtime.block_on(rerun_fix_correctness(&repo, &failed_run, 5_000));
+    assert_eq!(recheck().status, LocalCheckStatus::Failed);
+    std::fs::write(
+        repo.join("visibility.mjs"),
+        "export const visibility = 'visible';\n",
+    )
+    .unwrap();
+    assert_eq!(recheck().status, LocalCheckStatus::Passed);
+    std::fs::write(repo.join("test/source.acceptance.test.mjs"), happy_path).unwrap();
+    assert_eq!(recheck().status, LocalCheckStatus::NoConfidence);
+    git(
+        &repo,
+        &[
+            "restore",
+            "--",
+            "visibility.mjs",
+            "test/source.acceptance.test.mjs",
+        ],
+    );
+
     let prior_calls = std::fs::read(&calls).expect("fixture review executed");
     assert!(!prior_calls.is_empty());
 
-    let mutated = command()
+    let mutated = command("HEAD~2..HEAD")
         .args(["--task", "Test detached source integrity"])
         .env("CV_REVIEW_MUTATE", "1")
         .output()
@@ -253,7 +390,10 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
     );
     let prior_calls = std::fs::read(&calls).unwrap();
 
-    let blocked = command().env("CODEVETTER_REVIEWER", "1").output().unwrap();
+    let blocked = command("HEAD~2..HEAD")
+        .env("CODEVETTER_REVIEWER", "1")
+        .output()
+        .unwrap();
     assert!(!blocked.status.success());
     assert!(String::from_utf8_lossy(&blocked.stderr).contains("cannot launch nested"));
     assert_eq!(std::fs::read(&calls).unwrap(), prior_calls);
@@ -290,7 +430,7 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
 
     std::fs::write(repo.join("source.mjs"), "export const value = 3;\n").unwrap();
     git(&repo, &["commit", "-am", "moved head"]);
-    let stale_plan = command()
+    let stale_plan = command("HEAD^..HEAD")
         .args(["--expect-source", &planned_source])
         .output()
         .unwrap();
@@ -302,7 +442,7 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
     std::fs::write(repo.join("src/auth.ts"), "export const session = false;\n").unwrap();
     git(&repo, &["add", "src/auth.ts"]);
     git(&repo, &["commit", "-m", "sensitive change"]);
-    let queued = command()
+    let queued = command("HEAD^..HEAD")
         .args(["--task", "Verify queued specialists stop on drift"])
         .env("CV_REVIEW_MUTATE", "1")
         .env("CV_REVIEW_GATE", root.path().join("queue-mutation"))
@@ -327,7 +467,7 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
     .unwrap();
     git(&repo, &["add", "linked.mjs"]);
     git(&repo, &["commit", "-m", "change link"]);
-    let link_only = command().output().unwrap();
+    let link_only = command("HEAD^..HEAD").output().unwrap();
     let link_only: Value = serde_json::from_slice(&link_only.stdout).unwrap();
     assert!(link_only["stages"]["review"]["limitations"]
         .to_string()
@@ -338,7 +478,7 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
         &repo,
         &["commit", "--amend", "-am", "change source and link"],
     );
-    let link = command()
+    let link = command("HEAD^..HEAD")
         .args([
             "--task",
             "Qualify review coverage for a changed symbolic link",

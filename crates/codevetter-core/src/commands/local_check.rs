@@ -16,8 +16,8 @@ use crate::{db, DbState};
 
 use super::cross_review;
 use super::evidence_scope::{
-    resolve_with_source, EvidenceScopeCandidate, EvidenceScopeConsumer, EvidenceScopeInput,
-    EvidenceScopeKind, EvidenceScopePlan,
+    resolve_with_source, test_imports_changed_source, EvidenceScopeCandidate,
+    EvidenceScopeConsumer, EvidenceScopeInput, EvidenceScopeKind, EvidenceScopePlan,
 };
 use super::review::{run_cli_review_core_at, DetachedReviewSource};
 use super::spec_coverage::{
@@ -28,6 +28,8 @@ use super::trex_preview::{resolve_scope_change, TrexChangeKind, TrexSourceReceip
 
 const MAX_RUNTIME_OUTPUT_BYTES: usize = 512 * 1024;
 const RUNTIME_DEADLINE: Duration = Duration::from_secs(10 * 60);
+const MAX_INDEPENDENT_TESTS: usize = 2;
+const INDEPENDENT_TEST_TIMEOUT_MS: u64 = 10_000;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -81,6 +83,19 @@ pub struct LocalCheckStage {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IndependentCorrectnessTarget {
+    pub target: LocalCheckTarget,
+    pub base_blob: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IndependentCorrectnessRun {
+    pub base_blob: String,
+    #[serde(flatten)]
+    pub stage: LocalCheckStage,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LocalCheckStages {
     pub review: LocalCheckStage,
     pub correctness: LocalCheckStage,
@@ -92,6 +107,8 @@ pub struct LocalCheckStages {
 pub struct LocalCheckReceipt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub correctness_selection: Option<CorrectnessSelection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub independent_correctness: Vec<IndependentCorrectnessRun>,
     pub schema_version: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
@@ -123,6 +140,8 @@ pub struct LocalCheckPreflightReceipt {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spec_coverage: Option<SpecCoverageReceipt>,
     pub correctness_target: Option<LocalCheckTarget>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub independent_correctness_targets: Vec<IndependentCorrectnessTarget>,
     pub performance_target: Option<LocalCheckTarget>,
     pub status: LocalCheckStatus,
     pub limitations: Vec<String>,
@@ -146,6 +165,7 @@ pub struct LocalCheckInput {
     pub selected_requirement_ids: Vec<String>,
     pub review_agent: String,
     pub test_target: Option<LocalCheckTarget>,
+    pub base_test_targets: Vec<String>,
     pub performance_target: Option<LocalCheckTarget>,
     pub skip_performance: bool,
     pub baseline_repo_path: Option<PathBuf>,
@@ -184,6 +204,7 @@ where
         correctness_selection,
         performance_plan,
         correctness_target,
+        independent_correctness_targets,
         performance_target,
         performance_selection_limitation,
     } = prepared;
@@ -206,7 +227,13 @@ where
         stage: "correctness",
         state: "running",
     });
-    let correctness = run_runtime_stage(
+    let correctness_started = Instant::now();
+    let mut independent_correctness = Vec::new();
+    for test in independent_correctness_targets {
+        independent_correctness
+            .push(run_independent_correctness(&repo_path, test, input.timeout_ms).await);
+    }
+    let primary_correctness = run_runtime_stage(
         &repo_path,
         "run",
         correctness_target.clone(),
@@ -217,6 +244,11 @@ where
         test_plan.err(),
     )
     .await;
+    let correctness = combine_correctness(
+        &primary_correctness,
+        &independent_correctness,
+        elapsed_ms(correctness_started),
+    );
     on_progress(progress_for_stage("correctness", &correctness));
     let baseline = input
         .baseline_repo_path
@@ -256,7 +288,7 @@ where
     }
     let approved = require_checked_out_head(&repo_path, &source.head_sha)
         .and_then(|()| canonical_clean_repository(&repo_path).map(|_| ()));
-    let (correctness, performance) = if let Err(error) = &approved {
+    let (primary_correctness, correctness, performance) = if let Err(error) = &approved {
         let drifted = |stage: LocalCheckStage| {
             if stage.status == LocalCheckStatus::Skipped {
                 return stage;
@@ -270,14 +302,29 @@ where
                 limitations: vec![format!("Live checkout changed while checks ran: {error}")],
             }
         };
-        (drifted(correctness), drifted(performance))
+        for run in &mut independent_correctness {
+            run.stage = drifted(run.stage.clone());
+        }
+        (
+            drifted(primary_correctness),
+            drifted(correctness),
+            drifted(performance),
+        )
     } else {
-        (correctness, performance)
+        (primary_correctness, correctness, performance)
     };
-    let review_runtime_context = vec![
-        runtime_stage_review_context("correctness", &correctness),
+    let mut review_runtime_context = vec![
+        runtime_stage_review_context("correctness", &primary_correctness),
         runtime_stage_review_context("performance", &performance),
     ];
+    review_runtime_context.extend(independent_correctness.iter().enumerate().map(
+        |(index, run)| {
+            runtime_stage_review_context(
+                &format!("independent-correctness-{}", index + 1),
+                &run.stage,
+            )
+        },
+    ));
     on_progress(LocalCheckProgress {
         stage: "review",
         state: "running",
@@ -329,7 +376,7 @@ where
             stages.review.status,
             LocalCheckStatus::Completed | LocalCheckStatus::NeedsAttention
         );
-        let execution = match stages.correctness.status {
+        let execution = match primary_correctness.status {
             LocalCheckStatus::Passed => SpecExecutionOutcome::Passed,
             LocalCheckStatus::Failed => SpecExecutionOutcome::Failed,
             _ => SpecExecutionOutcome::Unavailable,
@@ -340,7 +387,7 @@ where
             &source.head_sha,
             review_completed,
             execution,
-            correctness_spec_evidence(&stages.correctness),
+            correctness_spec_evidence(&primary_correctness),
         )
     });
     let verdict = apply_spec_confidence(aggregate_verdict(&stages), spec_coverage.as_ref());
@@ -353,6 +400,7 @@ where
     let receipt = LocalCheckReceipt {
         schema_version: "codevetter.local-check/v1".into(),
         correctness_selection,
+        independent_correctness,
         request_id: None,
         run_id: format!("local-check-{}", uuid::Uuid::new_v4()),
         ran_at: crate::timeutil::now_rfc3339(),
@@ -525,6 +573,7 @@ pub async fn preflight_local_check(
         correctness_selection,
         performance_plan,
         correctness_target,
+        independent_correctness_targets,
         performance_target,
         performance_selection_limitation,
         ..
@@ -541,7 +590,14 @@ pub async fn preflight_local_check(
     });
     let mut limitations = Vec::new();
     let mut prerequisites_ready = true;
-    for target in correctness_target.iter().chain(performance_target.iter()) {
+    let required_targets = correctness_target
+        .iter()
+        .chain(performance_target.iter())
+        .map(|target| (target, true));
+    let independent_targets = independent_correctness_targets
+        .iter()
+        .map(|test| (&test.target, false));
+    for (target, required) in required_targets.chain(independent_targets) {
         let receipt = run_runtime(
             &input.repo_path,
             "preflight",
@@ -553,15 +609,15 @@ pub async fn preflight_local_check(
         )
         .await;
         if !runtime_prerequisites_ready(receipt.as_ref().ok()) {
-            prerequisites_ready = false;
+            prerequisites_ready &= !required;
             limitations.push(match receipt.as_ref().err() {
                 Some(error) => format!(
-                    "Executable prerequisites are unavailable for {}: {error}",
-                    target.adapter
+                    "Executable prerequisites are unavailable for {} ({}): {error}",
+                    target.target, target.adapter
                 ),
                 None => format!(
-                    "Executable prerequisites are unavailable for {}",
-                    target.adapter
+                    "Executable prerequisites are unavailable for {} ({})",
+                    target.target, target.adapter
                 ),
             });
         }
@@ -629,6 +685,7 @@ pub async fn preflight_local_check(
         source,
         spec_coverage,
         correctness_target,
+        independent_correctness_targets,
         performance_target,
         status,
         limitations,
@@ -646,6 +703,7 @@ struct PreparedLocalCheck {
     correctness_selection: Option<CorrectnessSelection>,
     performance_plan: Result<EvidenceScopePlan, String>,
     correctness_target: Option<LocalCheckTarget>,
+    independent_correctness_targets: Vec<IndependentCorrectnessTarget>,
     performance_target: Option<LocalCheckTarget>,
     performance_selection_limitation: Option<String>,
 }
@@ -690,6 +748,13 @@ async fn prepare_local_check(input: &LocalCheckInput) -> Result<PreparedLocalChe
         correctness_target.as_ref(),
         test_plan.as_ref().ok(),
     );
+    let independent_correctness_targets = select_independent_correctness(
+        &repo_path,
+        &source,
+        correctness_target.as_ref(),
+        test_plan.as_ref().ok(),
+        &input.base_test_targets,
+    )?;
     let (performance_target, performance_selection_limitation) = select_performance_target(
         input.performance_target.clone(),
         performance_plan.as_ref().ok(),
@@ -709,6 +774,7 @@ async fn prepare_local_check(input: &LocalCheckInput) -> Result<PreparedLocalChe
         correctness_selection,
         performance_plan,
         correctness_target,
+        independent_correctness_targets,
         performance_target,
         performance_selection_limitation,
     })
@@ -1206,6 +1272,185 @@ fn select_target(
     explicit.or_else(|| plan?.candidates.first().map(candidate_target))
 }
 
+fn select_independent_correctness(
+    repo: &Path,
+    source: &TrexSourceReceipt,
+    primary: Option<&LocalCheckTarget>,
+    plan: Option<&EvidenceScopePlan>,
+    explicit: &[String],
+) -> Result<Vec<IndependentCorrectnessTarget>, String> {
+    if !explicit.is_empty() {
+        if explicit.len() > MAX_INDEPENDENT_TESTS
+            || explicit
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != explicit.len()
+        {
+            return Err("Select at most two unique --base-test-target paths".into());
+        }
+        return explicit.iter().map(|path| {
+            let target = LocalCheckTarget {
+                adapter: "node-test".into(),
+                target: path.clone(),
+                name: None,
+                source: "base_revision_explicit".into(),
+            };
+            qualify_base_test(repo, source, primary, target).ok_or_else(||
+                format!("Base test {path:?} must be a separate regular file with unchanged bytes from the base revision")
+            )
+        }).collect();
+    }
+
+    Ok(plan
+        .into_iter()
+        .flat_map(|plan| &plan.candidates)
+        .filter(|candidate| {
+            candidate.adapter == "node-test" && !dedicated_performance_candidate(candidate)
+        })
+        .filter_map(|candidate| {
+            let mut target = candidate_target(candidate);
+            target.name = None;
+            target.source = "base_revision".into();
+            let qualified = qualify_base_test(repo, source, primary, target)?;
+            test_imports_changed_source(repo, &qualified.target.target, &source.changed_paths)
+                .then_some(qualified)
+        })
+        .take(MAX_INDEPENDENT_TESTS)
+        .collect())
+}
+
+fn qualify_base_test(
+    repo: &Path,
+    source: &TrexSourceReceipt,
+    primary: Option<&LocalCheckTarget>,
+    target: LocalCheckTarget,
+) -> Option<IndependentCorrectnessTarget> {
+    if target.target.chars().any(char::is_control)
+        || source.changed_paths.contains(&target.target)
+        || primary.is_some_and(|primary| {
+            primary.adapter == target.adapter
+                && primary.target == target.target
+                && primary.name.is_none()
+        })
+        || validate_target(&target, false).is_err()
+    {
+        return None;
+    }
+    let entry = git_text(
+        repo,
+        &[
+            "--literal-pathspecs",
+            "ls-tree",
+            &source.base_sha,
+            "--",
+            &target.target,
+        ],
+    )
+    .ok()?;
+    let (metadata, _) = entry.split_once('\t')?;
+    let (mode, blob) = metadata.split_once(" blob ")?;
+    if !matches!(mode, "100644" | "100755") || !matches_base_test(repo, &target, blob) {
+        return None;
+    }
+    Some(IndependentCorrectnessTarget {
+        target,
+        base_blob: blob.into(),
+    })
+}
+
+fn matches_base_test(repo: &Path, target: &LocalCheckTarget, base_blob: &str) -> bool {
+    target.adapter == "node-test"
+        && target.name.is_none()
+        && validate_target(target, false).is_ok()
+        && validate_target_file(repo, target).is_ok()
+        && std::fs::symlink_metadata(repo.join(&target.target))
+            .is_ok_and(|metadata| metadata.is_file())
+        && git_text(repo, &["hash-object", "--no-filters", "--", &target.target])
+            .is_ok_and(|blob| blob == base_blob)
+}
+
+async fn run_independent_correctness(
+    repo: &Path,
+    test: IndependentCorrectnessTarget,
+    timeout_ms: u64,
+) -> IndependentCorrectnessRun {
+    let mut stage = if matches_base_test(repo, &test.target, &test.base_blob) {
+        run_runtime_stage(
+            repo,
+            "run",
+            Some(test.target),
+            2,
+            0,
+            timeout_ms.min(INDEPENDENT_TEST_TIMEOUT_MS),
+            None,
+            None,
+        )
+        .await
+    } else {
+        no_confidence_stage(
+            Instant::now(),
+            Some(test.target),
+            "The test bytes no longer match the base revision".into(),
+        )
+    };
+    let evidence = &stage.evidence;
+    let selection = &evidence["capture"]["selection"];
+    stage.status = match stage.status {
+        LocalCheckStatus::Passed
+            if selection["success"] == true
+                && selection["matched"]["passed"]
+                    .as_u64()
+                    .is_some_and(|count| count > 0)
+                && selection["counts"]["cancelled"] == 0 =>
+        {
+            LocalCheckStatus::Passed
+        }
+        LocalCheckStatus::Failed if evidence["verdict"]["status"] == "failed" => {
+            LocalCheckStatus::Failed
+        }
+        _ => LocalCheckStatus::NoConfidence,
+    };
+    if stage.status == LocalCheckStatus::NoConfidence && stage.limitations.is_empty() {
+        stage
+            .limitations
+            .push("No completed Node test body was established".into());
+    }
+    IndependentCorrectnessRun {
+        base_blob: test.base_blob,
+        stage,
+    }
+}
+
+fn combine_correctness(
+    primary: &LocalCheckStage,
+    independent: &[IndependentCorrectnessRun],
+    duration_ms: u64,
+) -> LocalCheckStage {
+    let mut combined = primary.clone();
+    combined.duration_ms = duration_ms;
+    for run in independent {
+        let stage = &run.stage;
+        let Some(target) = &stage.target else {
+            continue;
+        };
+        if stage.status == LocalCheckStatus::Failed {
+            combined.status = LocalCheckStatus::Failed;
+            combined.limitations.push(format!(
+                "Base-revision test failed on the candidate checkout: {}",
+                target.target
+            ));
+        }
+        if stage.status == LocalCheckStatus::NoConfidence {
+            combined.limitations.push(format!(
+                "Base-revision test could not be verified: {}",
+                target.target
+            ));
+        }
+    }
+    combined
+}
+
 fn select_performance_target(
     explicit: Option<LocalCheckTarget>,
     plan: Option<&EvidenceScopePlan>,
@@ -1305,22 +1550,72 @@ async fn run_runtime_stage(
     }
 }
 
-pub async fn rerun_fix_correctness_target(
+pub async fn rerun_fix_correctness(
     repo_path: &Path,
-    target: Option<LocalCheckTarget>,
+    source: &LocalCheckReceipt,
     timeout_ms: u64,
 ) -> LocalCheckStage {
-    run_runtime_stage(
-        repo_path,
+    let started = Instant::now();
+    let repo_path = match repo_path.canonicalize() {
+        Ok(path) => path,
+        Err(error) => {
+            return no_confidence_stage(
+                started,
+                source.stages.correctness.target.clone(),
+                format!("The isolated fix checkout is unavailable: {error}"),
+            );
+        }
+    };
+    let mut independent = Vec::new();
+    for original in source
+        .independent_correctness
+        .iter()
+        .take(MAX_INDEPENDENT_TESTS)
+    {
+        if !matches!(
+            original.stage.status,
+            LocalCheckStatus::Passed | LocalCheckStatus::Failed
+        ) {
+            continue;
+        }
+        let Some(target) = &original.stage.target else {
+            return no_confidence_stage(
+                started,
+                None,
+                "The recorded base-revision test has no target to recheck".into(),
+            );
+        };
+        let test = IndependentCorrectnessTarget {
+            target: target.clone(),
+            base_blob: original.base_blob.clone(),
+        };
+        independent.push(run_independent_correctness(&repo_path, test, timeout_ms).await);
+    }
+    let mut primary = run_runtime_stage(
+        &repo_path,
         "run",
-        target,
+        source.stages.correctness.target.clone(),
         2,
         0,
         timeout_ms,
         None,
         Some("The source verification receipt has no correctness target to recheck".into()),
     )
-    .await
+    .await;
+    if independent.is_empty() {
+        return primary;
+    }
+    // A fix may only claim success when the original executed tests still have evidence.
+    if primary.status == LocalCheckStatus::Passed
+        && independent
+            .iter()
+            .any(|run| run.stage.status == LocalCheckStatus::NoConfidence)
+    {
+        primary.status = LocalCheckStatus::NoConfidence;
+    }
+    let mut combined = combine_correctness(&primary, &independent, elapsed_ms(started));
+    combined.evidence["independent_correctness"] = json!(independent);
+    combined
 }
 
 fn runtime_stage_status(operation: &str, evidence: &Value) -> LocalCheckStatus {
@@ -2039,6 +2334,7 @@ mod tests {
             selected_requirement_ids: vec![],
             review_agent: "codex".into(),
             test_target: None,
+            base_test_targets: Vec::new(),
             performance_target: None,
             skip_performance: true,
             baseline_repo_path: None,
@@ -2398,6 +2694,7 @@ mod tests {
         let connection = rusqlite::Connection::open_in_memory().expect("database");
         crate::db::schema::run_migrations(&connection).expect("schema");
         let receipt = |run_id: &str, repo_path: &str, ran_at: &str| LocalCheckReceipt {
+            independent_correctness: Vec::new(),
             schema_version: "codevetter.local-check/v1".into(),
             request_id: None,
             correctness_selection: None,
