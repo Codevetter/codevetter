@@ -1095,7 +1095,14 @@ async fn run_bounded_command(
     args: &[&str],
     cwd: &str,
 ) -> Result<BoundedCommandOutput, String> {
-    let child = Command::new(program)
+    let mut command = if program == "git" {
+        Command::from(super::deterministic_review::bound_git(
+            std::path::Path::new(cwd),
+        ))
+    } else {
+        Command::new(program)
+    };
+    let child = command
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())

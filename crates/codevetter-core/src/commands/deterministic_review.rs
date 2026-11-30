@@ -124,6 +124,15 @@ struct QualifiedLocation {
 
 pub fn resolve_target(repo_path: &str, diff_range: &str) -> Result<ResolvedReviewTarget, String> {
     let root = fs::canonicalize(repo_path).map_err(|_| "Review repository is unavailable")?;
+    resolve_checkout_target(&root, &root, diff_range)
+}
+
+pub(super) fn resolve_checkout_target(
+    repository: &Path,
+    source: &Path,
+    diff_range: &str,
+) -> Result<ResolvedReviewTarget, String> {
+    let root = source;
     if !root.is_dir() {
         return Err("Review repository is not a directory".to_string());
     }
@@ -131,7 +140,7 @@ pub fn resolve_target(repo_path: &str, diff_range: &str) -> Result<ResolvedRevie
     if range.is_empty() || (range.starts_with('-') && range != "--staged" && range != "--cached") {
         return Err("Review range is empty or resembles an unsupported Git option".to_string());
     }
-    let current_head_sha = git_text(&root, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+    let current_head_sha = git_text(root, &["rev-parse", "--verify", "HEAD^{commit}"])?;
     let range_refs = range.split_once("...").or_else(|| range.split_once(".."));
     let base_ref = range_refs
         .map(|(base, _)| base)
@@ -145,7 +154,7 @@ pub fn resolve_target(repo_path: &str, diff_range: &str) -> Result<ResolvedRevie
     let base_sha = base_ref
         .map(|value| {
             git_text(
-                &root,
+                root,
                 &["rev-parse", "--verify", &format!("{value}^{{commit}}")],
             )
         })
@@ -153,13 +162,13 @@ pub fn resolve_target(repo_path: &str, diff_range: &str) -> Result<ResolvedRevie
     let head_sha = range_refs
         .map(|(_, head)| {
             git_text(
-                &root,
+                root,
                 &["rev-parse", "--verify", &format!("{head}^{{commit}}")],
             )
         })
         .transpose()?
         .unwrap_or(current_head_sha);
-    let raw_diff = git_diff(&root, range, None)?;
+    let raw_diff = git_diff(root, range, None)?;
     let source_fingerprint = digest(raw_diff.as_bytes());
     let diff_mode = if matches!(range, "--staged" | "--cached") {
         "staged"
@@ -173,7 +182,7 @@ pub fn resolve_target(repo_path: &str, diff_range: &str) -> Result<ResolvedRevie
     let identity = digest(
         format!(
             "{}\0{diff_mode}\0{range}\0{head_sha}\0{}\0{source_fingerprint}",
-            root.display(),
+            repository.display(),
             base_sha.as_deref().unwrap_or("")
         )
         .as_bytes(),
@@ -181,7 +190,7 @@ pub fn resolve_target(repo_path: &str, diff_range: &str) -> Result<ResolvedRevie
     Ok(ResolvedReviewTarget {
         schema_version: REVIEW_MANIFEST_SCHEMA_VERSION,
         identity,
-        repository_root: root.to_string_lossy().into_owned(),
+        repository_root: repository.to_string_lossy().into_owned(),
         diff_mode: diff_mode.to_string(),
         requested_range: range.to_string(),
         head_sha,
@@ -1099,12 +1108,33 @@ fn git_text(root: &Path, args: &[&str]) -> Result<String, String> {
     )
 }
 
+pub(super) const GIT_REPOSITORY_ENV: &[&str] = &[
+    "GIT_DIR",
+    "GIT_COMMON_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_SHALLOW_FILE",
+    "GIT_GRAFT_FILE",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+];
+
+pub(super) fn bound_git(root: &Path) -> Command {
+    let mut command = Command::new("git");
+    for name in GIT_REPOSITORY_ENV {
+        command.env_remove(name);
+    }
+    command.env("GIT_NO_REPLACE_OBJECTS", "1").current_dir(root);
+    command
+}
+
 fn command_output(root: &Path, args: &[String]) -> Result<String, String> {
-    let output = Command::new("git")
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
+    let output = bound_git(root)
         .args(["-c", "core.quotepath=false"])
         .args(args)
-        .current_dir(root)
         .output()
         .map_err(|_| "Could not run Git for review planning")?;
     if !output.status.success() {
