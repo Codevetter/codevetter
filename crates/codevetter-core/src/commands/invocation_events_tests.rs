@@ -106,6 +106,7 @@ fn historical_missing_executable_has_no_supervised_runtime() {
     missing.invocation["state"] = json!("unavailable");
     missing.invocation["duration_ms"] = json!(0);
     missing.invocation["exit_code"] = json!(127);
+    missing.invocation["cli_exit_code"] = Value::Null;
     missing.invocation["limitation"] = json!("CodeVetter CLI is not installed or executable.");
     let report = project(&[missing]);
     assert_eq!(report.invocations[0].duration_ms, None);
