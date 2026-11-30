@@ -80,6 +80,8 @@ fn deterministic_pages_and_all_filters_use_pre_pagination_totals() {
     let b = read_invocation_ledger(&source(root.path()), &filter, 1, 1).unwrap();
     assert_eq!(a.projection.total, 3);
     assert_eq!(b.projection.total, 3);
+    assert_eq!(b.projection.activity.by_state["failed"], 3);
+    assert_eq!(b.projection.activity.by_assessment["unassessed"], 3);
     assert_eq!(a.projection.invocations[0].invocation_id, id(3));
     assert_eq!(b.projection.invocations[0].invocation_id, id(2));
     assert_eq!(
@@ -130,6 +132,46 @@ fn deterministic_pages_and_all_filters_use_pre_pagination_totals() {
         .unwrap()
         .projection
     );
+}
+
+#[test]
+fn large_ledger_keeps_all_attempts_and_totals_across_pages() {
+    let root = fixture_directory();
+    for n in 1..=1_025 {
+        let mut metadata = record(n, if n % 5 == 0 { "failed" } else { "completed" });
+        metadata["duration_ms"] = json!(10);
+        write(root.path(), n, &metadata);
+    }
+    let all = read_invocation_ledger(
+        &source(root.path()),
+        &InvocationFilter::default(),
+        1_000,
+        100,
+    )
+    .unwrap()
+    .projection;
+    assert_eq!(all.total, 1_025);
+    assert_eq!(all.invocations.len(), 25);
+    assert_eq!(all.invocations[0].invocation_id, id(25));
+    assert_eq!(all.activity.by_command["scope"], 1_025);
+    assert_eq!(all.activity.by_state["failed"], 205);
+    assert_eq!(all.activity.timed_invocations, 1_025);
+    assert_eq!(all.activity.supervised_duration_ms, 10_250);
+    let failed = read_invocation_ledger(
+        &source(root.path()),
+        &InvocationFilter {
+            state: Some("failed".into()),
+            ..Default::default()
+        },
+        200,
+        20,
+    )
+    .unwrap()
+    .projection;
+    assert_eq!(failed.total, 205);
+    assert_eq!(failed.invocations.len(), 5);
+    assert_eq!(failed.activity.by_state.len(), 1);
+    assert_eq!(failed.activity.by_state["failed"], 205);
 }
 
 #[test]

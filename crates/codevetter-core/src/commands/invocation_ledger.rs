@@ -2,7 +2,7 @@
 //! follows metadata receipt paths. Unix directory descriptors anchor all reads.
 use super::invocation_events::{
     project_invocation_events, repository_identity, valid_pointer, InvocationEventsReceipt,
-    InvocationFilter, InvocationSession, ReceiptIntegrity,
+    InvocationFilter, InvocationProjection, InvocationSession, ReceiptIntegrity,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -12,11 +12,12 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-const MAX_SESSIONS: usize = 1_000;
+const MAX_SESSIONS: usize = 20_000;
 const MAX_ASSESSMENTS: usize = 100;
 const MAX_METADATA: usize = 16 * 1024;
 const MAX_RECEIPT: usize = 2 * 1024 * 1024;
-const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
+const MAX_TOTAL_BYTES: usize = 512 * 1024 * 1024;
+const MAX_ISSUE_DETAILS: usize = 200;
 
 #[derive(Debug, Clone)]
 pub struct InvocationLedgerSource {
@@ -130,12 +131,12 @@ pub fn read_invocation_ledger(
     limit: usize,
 ) -> Result<InvocationLedgerReceipt, String> {
     // Reject invalid requests before any filesystem access.
-    project_invocation_events(&[], filter, offset, limit)?;
+    let mut projection = InvocationProjection::new(filter, offset, limit)?;
     let root = directory(&source.path)?;
     let mut budget = MAX_TOTAL_BYTES;
-    let mut sessions = Vec::new();
     let mut issues = Vec::new();
     let mut unattributed_issues = Vec::new();
+    let mut omitted_issue_details = 0;
     for name in names(&root, MAX_SESSIONS)? {
         let mut session_issues = Vec::new();
         let id = canonical_id(&name);
@@ -237,16 +238,29 @@ pub fn read_invocation_ledger(
                     for issue in &mut session_issues {
                         issue.invocation_id = None;
                     }
-                    unattributed_issues.append(&mut session_issues);
+                    retain_issues(
+                        &mut unattributed_issues,
+                        session_issues,
+                        &mut omitted_issue_details,
+                    );
+                    projection.push(&session, false);
+                    continue;
                 }
                 _ => {}
             }
         }
-        issues.extend(session_issues);
-        sessions.push(session);
+        retain_issues(&mut issues, session_issues, &mut omitted_issue_details);
+        // Each valid directory name is unique and is checked against its
+        // metadata above. Drop the receipt bytes before opening the next one.
+        projection.push(&session, false);
     }
-    let mut projection = project_invocation_events(&sessions, filter, offset, limit)?;
+    let mut projection = projection.finish();
     projection.limitations.push("Explicit local ledger only; recorded receipt paths are informational. Concurrent recordings are a read snapshot, not a transaction. Hash-bound receipts and agent observations do not establish independent benefit.".into());
+    if omitted_issue_details > 0 {
+        projection.limitations.push(format!(
+            "{omitted_issue_details} ingestion issue details were omitted after reaching the display limit."
+        ));
+    }
     Ok(InvocationLedgerReceipt {
         projection,
         evidence_origin: if source.synthetic_fixture {
@@ -258,6 +272,16 @@ pub fn read_invocation_ledger(
         ingestion_issues: issues,
         unattributed_ingestion_issues: unattributed_issues,
     })
+}
+
+fn retain_issues(
+    output: &mut Vec<IngestionIssue>,
+    issues: Vec<IngestionIssue>,
+    omitted: &mut usize,
+) {
+    let available = MAX_ISSUE_DETAILS.saturating_sub(output.len());
+    *omitted += issues.len().saturating_sub(available);
+    output.extend(issues.into_iter().take(available));
 }
 
 fn issue(invocation_id: Option<String>, code: &str) -> IngestionIssue {
