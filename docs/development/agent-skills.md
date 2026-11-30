@@ -26,7 +26,7 @@ Selection does not authorize every execution mode in the skill.
 
 | Skill | Use it for |
 | --- | --- |
-| [codevetter-engineering](https://github.com/Codevetter/codevetter/blob/main/skills/codevetter-engineering/SKILL.md) | Default coding workflow: small changes get focused checks; crucial changes get an independent Claude review for Codex authors, or Codex for Claude authors. Performance checks follow actual risk and budgets. |
+| [codevetter-engineering](https://github.com/Codevetter/codevetter/blob/main/skills/codevetter-engineering/SKILL.md) | Small changes get focused checks. Crucial changes get independent review with an explicitly selected, authorized executor. Fleet uses Codex by default and requires explicit permission for Claude on each task. Performance checks follow actual risk and budgets. |
 | [codevetter-review](https://github.com/Codevetter/codevetter/blob/main/skills/codevetter-review/SKILL.md) | Exact agent change, acceptance binding, preflight and qualified review evidence. |
 | [codevetter-testing](https://github.com/Codevetter/codevetter/blob/main/skills/codevetter-testing/SKILL.md) | Failure reproduction and changed browser/API behavior with explicit coverage. |
 | [codevetter-performance](https://github.com/Codevetter/codevetter/blob/main/skills/codevetter-performance/SKILL.md) | Workload planning, bounded diagnosis and paired optimization verification. |

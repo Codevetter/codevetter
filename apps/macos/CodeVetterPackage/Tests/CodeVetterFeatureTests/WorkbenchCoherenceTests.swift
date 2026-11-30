@@ -75,6 +75,44 @@ import Testing
     #expect(model.testingConfirmed)
   }
 
+  @Test func changingReviewScopeClearsExplicitExecutorSelection() {
+    let model = model()
+    #expect(model.reviewAgent == "codex")
+    model.change = "base...head"
+    model.task = "Check the existing task"
+    model.reviewAgent = "claude"
+    model.task = "Check another task"
+    #expect(model.reviewAgent == "codex")
+    model.reviewAgent = "cross"
+    model.change = "base...other-head"
+    #expect(model.reviewAgent == "codex")
+    model.reviewAgent = "claude"
+    model.specPaths = ["spec.md"]
+    #expect(model.reviewAgent == "codex")
+    model.reviewAgent = "claude"
+    model.selectedRequirementIDs = ["requirement-1"]
+    #expect(model.reviewAgent == "codex")
+    model.reviewAgent = "cross"
+    model.repositoryPath = "/fixture/two"
+    #expect(model.reviewAgent == "codex")
+    model.reviewAgent = "claude"
+    model.resetVerification()
+    #expect(model.reviewAgent == "codex")
+  }
+
+  @Test func replanningAMovingRefRequiresAnotherExecutorChoice() {
+    let model = model()
+    let original = VerificationSource(
+      kind: "range", input: "main...HEAD", baseSha: "base", headSha: "first", changedPaths: [])
+    let moved = VerificationSource(
+      kind: "range", input: "main...HEAD", baseSha: "base", headSha: "second", changedPaths: [])
+    model.reviewAgent = "claude"
+    #expect(model.bindReviewOptIn(to: original, executor: "claude"))
+    #expect(model.bindReviewOptIn(to: original, executor: "claude"))
+    #expect(!model.bindReviewOptIn(to: moved, executor: "claude"))
+    #expect(model.reviewAgent == "codex")
+  }
+
   @Test func sourceOpeningUpdatesSharedContextWithoutAVisiblePage() throws {
     let model = model()
     model.repositoryPath = "/fixture/old"

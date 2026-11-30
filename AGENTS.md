@@ -97,9 +97,12 @@ node scripts/check-docs.mjs   # Validate docs (links, frontmatter, structure)
 
 For implementation and bug fixes, start with
 `skills/codevetter-engineering/SKILL.md`: focused checks for small changes,
-independent Claude review for crucial Codex-authored changes (Codex for Claude),
-and measured performance checks when relevant. Review workers return findings
-without recursively requesting another reviewer.
+independent review with an explicitly selected and authorized executor for
+crucial changes, and measured performance checks when relevant. Fleet work uses
+Codex by default. Claude Code, Claude models, and reviews that include Claude
+require explicit owner permission for the current task, including delegation,
+automation, retries, and fallbacks. Review workers return findings without
+recursively requesting another reviewer.
 
 For a requested agent-change review, runtime verification, or performance
 investigation, load the matching repo-owned skill before reconstructing the

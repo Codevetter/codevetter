@@ -98,13 +98,19 @@ fn spawn_agent_child(
     prompt: &str,
     model: Option<&str>,
 ) -> Result<Child, String> {
-    let cli_label = agent_cli_label(agent);
+    let cli_label = agent_cli_label(agent)?;
     let model_arg = model.map(str::trim).filter(|m| !m.is_empty());
 
     let mut child = match agent {
         "codex" => {
             let mut cmd = StdCommand::new(cli_path);
-            cmd.args(["exec", "--json"]);
+            cmd.args([
+                "exec",
+                "--json",
+                "--sandbox",
+                "read-only",
+                "--skip-git-repo-check",
+            ]);
             if let Some(m) = model_arg {
                 cmd.args(["-m", m]);
             }
@@ -272,8 +278,8 @@ pub fn run_cli_prompt_streaming(
     prompt: &str,
     model: Option<&str>,
 ) -> Result<String, String> {
-    let cli_label = agent_cli_label(&ctx.agent);
-    let cli_path = resolve_agent_cli_path(&ctx.agent);
+    let cli_label = agent_cli_label(&ctx.agent)?;
+    let cli_path = resolve_agent_cli_path(&ctx.agent)?;
     let cancel = Arc::new(AtomicBool::new(false));
 
     let mut child = spawn_agent_child(&ctx.agent, &cli_path, repo_path, prompt, model)?;

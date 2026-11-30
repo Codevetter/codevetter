@@ -223,7 +223,7 @@ func supervisedRunnerDecodesTheCanonicalRustReceiptBoundary() async throws {
   #expect(result.receipt.limitations == ["Fixture proves transport only."])
   #expect(
     try String(contentsOf: argumentsFile, encoding: .utf8)
-      == "check --repo /fixture/repo --range main...HEAD --task Preserve output --agent claude --spec docs/output.md --requirement output-stable --preflight --json"
+      == "check --repo /fixture/repo --range main...HEAD --task Preserve output --agent codex --spec docs/output.md --requirement output-stable --preflight --json"
       .replacingOccurrences(
         of: "check ", with: "check --request-id \(requestID) ", options: .anchored)
   )
@@ -285,7 +285,7 @@ func supervisedRunnerPreservesTheSharedLocalCheckReceiptAndExitSemantics() async
   #expect(result.receipt.limitations.contains(try #require(expected["limitation"] as? String)))
   #expect(
     try String(contentsOf: argumentsFile, encoding: .utf8)
-      == "check --request-id \(requestID) --repo \(repositoryPath) --range \(change) --task \(task) --agent claude --progress-json --json"
+      == "check --request-id \(requestID) --repo \(repositoryPath) --range \(change) --task \(task) --agent codex --progress-json --json"
   )
 
   let mismatchedScript = script.replacingOccurrences(

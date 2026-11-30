@@ -25,6 +25,8 @@ use crate::agent::types::AgentStep;
 use crate::db::queries;
 use crate::DbState;
 
+use super::review::{is_executable_file, resolve_agent_cli_path};
+
 const STEP_EVENT: &str = "sandbox:step";
 
 // Verdicts. Keep in sync with the TS union.
@@ -57,7 +59,7 @@ fn default_true() -> bool {
     true
 }
 fn default_provider() -> String {
-    "claude".to_string()
+    crate::agent::DEFAULT_AGENT_EXECUTOR.to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -183,8 +185,41 @@ async fn run_branch_sandbox_with_emitter(
     input: SandboxRunInput,
     emit: SandboxStepEmitter,
 ) -> Result<SandboxRunResult, String> {
+    let synthesis_args = sandbox_synthesis_args(&input.options.provider)?;
     let started = Instant::now();
     let run_id = uuid::Uuid::new_v4().to_string();
+    let executable = PathBuf::from(resolve_agent_cli_path(&input.options.provider)?);
+    if !executable.is_absolute() || !is_executable_file(&executable) {
+        return Ok(failed_result(
+            run_id,
+            &input,
+            started.elapsed(),
+            None,
+            None,
+            vec![],
+            None,
+            &format!(
+                "Sandbox agent executor `{}` is unavailable",
+                input.options.provider
+            ),
+        ));
+    }
+    // Inference uses supplied evidence and must not load configuration from the candidate checkout.
+    let inference_dir = match inference_working_directory(Path::new(&input.repo_path)) {
+        Ok(directory) => directory,
+        Err(error) => {
+            return Ok(failed_result(
+                run_id,
+                &input,
+                started.elapsed(),
+                None,
+                None,
+                vec![],
+                None,
+                &error,
+            ))
+        }
+    };
 
     emit(SandboxStep::Phase {
         phase: "setup".into(),
@@ -280,7 +315,8 @@ async fn run_branch_sandbox_with_emitter(
             max_steps: input.options.max_steps.or(Some(12)),
             project_dir: None, // server is already up; don't re-launch
         };
-        let brain = CliBrain::new(input.options.provider.clone(), None);
+        let brain = CliBrain::new(input.options.provider.clone(), None)
+            .with_process_context(executable.clone(), inference_dir.path().to_path_buf());
         let emit_agent = emit.clone();
         let result = run_with_brain(agent_input, brain, move |step| {
             emit_agent(SandboxStep::Agent { step: step.clone() });
@@ -318,7 +354,9 @@ async fn run_branch_sandbox_with_emitter(
         detail: Some("asking model for verdict".into()),
     });
     let synth = synthesize_verdict(
-        &input.options.provider,
+        &executable,
+        synthesis_args,
+        inference_dir.path(),
         &input.branch,
         &agent_steps,
         test_result.as_ref(),
@@ -732,17 +770,52 @@ fn default_browser_goal() -> String {
         .to_string()
 }
 
+pub(super) fn inference_working_directory(repository: &Path) -> Result<tempfile::TempDir, String> {
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|error| format!("Inference directory: {error}"))?;
+    let repository = repository
+        .canonicalize()
+        .map_err(|error| format!("Sandbox repository: {error}"))?;
+    if root.starts_with(repository) || root.ancestors().any(|path| path.join(".git").exists()) {
+        return Err("The inference temporary root is inside a Git checkout.".into());
+    }
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder
+        .prefix("codevetter-inference-")
+        .tempdir_in(root)
+        .map_err(|error| format!("Inference directory: {error}"))
+}
+
+fn sandbox_synthesis_args(provider: &str) -> Result<&'static [&'static str], String> {
+    Ok(match provider {
+        "codex" => &[
+            "exec",
+            "--sandbox",
+            "read-only",
+            "--skip-git-repo-check",
+            "-",
+        ],
+        "claude" => &["-p", "--output-format", "text"],
+        _ => return Err(format!("Unsupported sandbox agent executor `{provider}`.")),
+    })
+}
+
 async fn synthesize_verdict(
-    provider: &str,
+    executable: &Path,
+    args: &[&str],
+    directory: &Path,
     branch: &str,
     agent_steps: &[AgentStep],
     test_result: Option<&TestRunResult>,
 ) -> Result<Synthesis, String> {
     let prompt = build_synthesis_prompt(branch, agent_steps, test_result);
-    let raw = match provider {
-        "codex" => spawn_oneshot("codex", &["exec", "--json"], &prompt).await?,
-        _ => spawn_oneshot("claude", &["-p", "--output-format", "text"], &prompt).await?,
-    };
+    let raw = spawn_oneshot(executable, args, directory, &prompt).await?;
     parse_synthesis(&raw)
 }
 
@@ -835,15 +908,21 @@ Findings should ONLY be things execution revealed that pure inspection could not
     )
 }
 
-async fn spawn_oneshot(cmd: &str, args: &[&str], prompt: &str) -> Result<String, String> {
+async fn spawn_oneshot(
+    program: &Path,
+    args: &[&str],
+    directory: &Path,
+    prompt: &str,
+) -> Result<String, String> {
     use tokio::io::AsyncWriteExt;
-    let mut child = Command::new(cmd)
+    let mut child = Command::new(program)
         .args(args)
+        .current_dir(directory)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| format!("spawn {cmd}: {e}"))?;
+        .map_err(|e| format!("spawn {}: {e}", program.display()))?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin
             .write_all(prompt.as_bytes())
@@ -854,9 +933,13 @@ async fn spawn_oneshot(cmd: &str, args: &[&str], prompt: &str) -> Result<String,
     let out = child
         .wait_with_output()
         .await
-        .map_err(|e| format!("wait {cmd}: {e}"))?;
+        .map_err(|e| format!("wait {}: {e}", program.display()))?;
     if !out.status.success() {
-        return Err(format!("{cmd} exit {:?}", out.status.code()));
+        return Err(format!(
+            "{} exit {:?}",
+            program.display(),
+            out.status.code()
+        ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
@@ -1006,6 +1089,47 @@ fn failed_result(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandbox_defaults_to_codex() {
+        let options: SandboxOptions = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(options.provider, "codex");
+    }
+
+    #[tokio::test]
+    async fn sandbox_rejects_an_unknown_executor_before_setup() {
+        let db = DbState(Arc::new(std::sync::Mutex::new(
+            rusqlite::Connection::open_in_memory().unwrap(),
+        )));
+        let input = SandboxRunInput {
+            repo_path: "/nonexistent".into(),
+            branch: "candidate".into(),
+            base_branch: None,
+            review_id: None,
+            options: SandboxOptions {
+                provider: "unknown".into(),
+                ..SandboxOptions::default()
+            },
+        };
+        let error =
+            run_branch_sandbox_with_emitter(&db, input, Arc::new(|_| panic!("setup started")))
+                .await
+                .unwrap_err();
+        assert!(error.contains("Unsupported sandbox agent executor"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn synthesis_child_uses_the_inference_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = spawn_oneshot(Path::new("/bin/pwd"), &[], directory.path(), "")
+            .await
+            .unwrap();
+        assert_eq!(
+            Path::new(output.trim()).canonicalize().unwrap(),
+            directory.path().canonicalize().unwrap()
+        );
+    }
 
     #[tokio::test]
     async fn discovers_npm_test_from_scripts() {

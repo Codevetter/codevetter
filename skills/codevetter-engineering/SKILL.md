@@ -85,19 +85,16 @@ Retain native test reports; ordinary repository tests are not CodeVetter runs.
 
 ## Automatic independent review for crucial changes
 
-Use [review](../codevetter-review/SKILL.md) on the exact clean committed change:
+Use [review](../codevetter-review/SKILL.md) on the exact clean committed change
+with an explicitly selected, authorized executor in a separate review session.
+For Fleet work, choose Codex by default and follow the owner's model constraints.
+Report a missing independent reviewer when the required reviewer is unavailable.
 
-| Implementation author | Independent executor |
-| --- | --- |
-| Codex | `--agent claude` |
-| Claude / Claude Code | `--agent codex` |
-| Another coding agent | An available configured Claude or Codex executor distinct from the implementation author |
-
-On the owner's machine this review through the already configured local agent
-CLIs is standing-authorized for crucial work. Start it automatically; do not ask
-again. Elsewhere follow that operator's authority. This does not authorize buying
+Use Claude Code, a Claude model, or `--agent cross` only with the Fleet owner's
+explicit permission for the current task. The same rule applies to delegation,
+automations, retries, and fallbacks. Outside Fleet, follow the workspace
+operator's provider policy. Standing review authority does not authorize buying
 API capacity, provisioning credentials, publishing, or changing providers.
-Use one independent executor, not `--agent cross` by default.
 
 Bind the task, base/head and relevant executable target; run preflight, then the
 same `check` with the selected executor. Read runtime evidence and every actionable
@@ -114,10 +111,11 @@ skill root (replace placeholders with the inspected repository and test):
 python3 <skills>/codevetter-evaluate/scripts/invoke.py --skill codevetter-review --repo <repo> --task-id <uuid> --agent codex -- check --range <base..head> --task <intended-behavior> --test-adapter node-test --test-target <relative-test> --skip-performance --preflight --json
 ```
 
-Execute the same input without `--preflight`, adding `--agent claude` **after**
-`--`. The recorder's `--agent codex` identifies the author; the CLI's
-`--agent claude` selects the reviewer. Reuse the task UUID, link the follow-up
-with recorder `--parent-id <preflight-invocation-id>`, and assess both attempts.
+Execute the same input without `--preflight`, adding the explicitly selected
+reviewer to the command after `--`. In Fleet that is `--agent codex` by default.
+The recorder's `--agent codex` identifies the author. Reuse the task UUID, link
+the follow-up with recorder `--parent-id <preflight-invocation-id>`, and assess
+both attempts.
 Use `--skip-performance` for tests-plus-review work; omit it only when a relevant
 performance workload is selected. Check installed help first. An older CLI
 without the option is a capability gap, not permission to invent a flag or run

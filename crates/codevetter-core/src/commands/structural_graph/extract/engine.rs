@@ -237,15 +237,11 @@ impl StructuralGraphEngine for BundledTreeSitterEngine {
             .join("\0");
         let cursor = stable_graph_id("cursor", &cursor_identity);
         let repo_path = root.to_string_lossy().to_string();
-        let snapshot_id = stable_graph_id(
-            "snapshot",
-            &format!(
-                "{}\0{}\0{}\0{}",
-                repo_path,
-                input.repo_head.as_deref().unwrap_or("working-tree"),
-                BUNDLED_ENGINE_VERSION,
-                cursor
-            ),
+        let snapshot_id = crate::commands::structural_graph::types::present_snapshot_id(
+            &repo_path,
+            input.repo_head.as_deref(),
+            BUNDLED_ENGINE_VERSION,
+            &cursor,
         );
 
         Ok(StructuralGraphSnapshot {

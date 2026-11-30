@@ -2,7 +2,7 @@
 // Runs the Repo Unpack synthesis layer on a corpus record headlessly:
 // builds the same evidence-cited prompt the app uses (see
 // build_synthesis_prompt in crates/codevetter-core/src/commands/unpack.rs),
-// drives `claude -p` inside a local clone, and stores the parsed report on
+// runs the selected agent inside a local clone and stores the parsed report on
 // the corpus record. Requires a clone dir containing the repo at the scanned
 // commit.
 //
@@ -11,17 +11,41 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 import { gitHeadSha, repoUnpackCorpusPath } from './repo-unpack-corpus.mjs';
 
-const [slug, ...rest] = process.argv.slice(2);
-const cloneFlag = rest.indexOf('--clone');
-const cloneDir = cloneFlag >= 0 ? rest[cloneFlag + 1] : null;
-const agentFlag = rest.indexOf('--agent');
-const agent = agentFlag >= 0 ? rest[agentFlag + 1] : 'claude';
-if (!slug || !cloneDir) {
-  console.error(
-    'usage: node scripts/analyze-unpack-repo.mjs <slug> --clone <path> [--agent claude|codex]'
-  );
+const usage =
+  'usage: node scripts/analyze-unpack-repo.mjs <slug> --clone <path> [--agent codex|claude|grok] [--emit-prompt <path>]';
+let options;
+try {
+  options = parseArgs({
+    allowPositionals: true,
+    options: {
+      clone: { type: 'string' },
+      agent: { type: 'string' },
+      'emit-prompt': { type: 'string' },
+    },
+    tokens: true,
+  });
+} catch (error) {
+  console.error(error.message);
+  console.error(usage);
+  process.exit(1);
+}
+const [slug, ...extra] = options.positionals;
+const { clone: cloneDir, agent = 'codex', 'emit-prompt': promptPath } = options.values;
+if (!slug || !cloneDir || extra.length) {
+  console.error(usage);
+  process.exit(1);
+}
+if (
+  options.tokens.filter((token) => token.kind === 'option' && token.name === 'agent').length > 1
+) {
+  console.error('Choose exactly one executor with --agent.');
+  process.exit(1);
+}
+if (!['codex', 'claude', 'grok'].includes(agent)) {
+  console.error('Choose a supported executor with --agent codex, claude, or grok.');
   process.exit(1);
 }
 
@@ -127,10 +151,9 @@ if (!existsSync(join(cloneDir, '.git'))) {
   process.exit(1);
 }
 
-const emitPrompt = rest.indexOf('--emit-prompt');
-if (emitPrompt >= 0) {
-  writeFileSync(rest[emitPrompt + 1], prompt, 'utf8');
-  console.log(`prompt written to ${rest[emitPrompt + 1]}`);
+if (promptPath !== undefined) {
+  writeFileSync(promptPath, prompt, 'utf8');
+  console.log(`prompt written to ${promptPath}`);
   process.exit(0);
 }
 
@@ -276,7 +299,7 @@ if (agent === 'grok') {
     .filter(Boolean);
   const last = [...messages].reverse().find((m) => m.item?.text || m.message || m.result);
   text = last?.item?.text ?? last?.message ?? last?.result ?? '';
-} else {
+} else if (agent === 'claude') {
   const raw = execFileSync(
     'claude',
     ['-p', '--output-format', 'json', '--allowedTools', 'Read Glob Grep LS WebSearch WebFetch'],

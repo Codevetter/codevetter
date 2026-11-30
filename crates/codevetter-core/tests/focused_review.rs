@@ -6,7 +6,8 @@ use codevetter_core::commands::local_check::{
 use serde_json::Value;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 fn git(repo: &Path, args: &[&str]) {
     let output = Command::new("git")
@@ -32,8 +33,11 @@ fn focused_review_executes_correctness_skips_measurement_and_blocks_recursive_re
     let root = tempfile::tempdir().expect("fixture");
     let repo = root.path().join("repo");
     let bin = root.path().join("bin");
+    let shadow = root.path().join("shadow");
     std::fs::create_dir_all(repo.join("test")).unwrap();
     std::fs::create_dir(&bin).unwrap();
+    std::fs::create_dir(&shadow).unwrap();
+    std::fs::write(shadow.join("codex"), "not executable").unwrap();
     std::fs::write(repo.join("source.mjs"), "export const value = 1;\n").unwrap();
     std::fs::write(
         repo.join("visibility.mjs"),
@@ -84,10 +88,30 @@ fn focused_review_executes_correctness_skips_measurement_and_blocks_recursive_re
     std::fs::write(&fake, r#"#!/bin/sh
 [ "$CODEVETTER_REVIEWER" = "1" ] || exit 19
 printf 'called\n' >> "$CODEVETTER_TEST_CALLS"
+if [ -n "$CV_REVIEW_READY" ]; then
+    pwd -P > "$CV_REVIEW_READY"
+    count=0
+    while [ ! -e "$CV_REVIEW_RESUME" ]; do
+        [ "$count" -lt 200 ] || exit 22
+        sleep 0.1
+        count=$((count + 1))
+    done
+    grep -Fxq 'export const value = 2;' source.mjs || exit 23
+fi
+if [ -n "$CV_REVIEW_MUTATE" ]; then
+    printf 'mutated\n' > source.mjs
+fi
 printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","talk":{"files_read":["source.mjs"],"files_modified":[],"actions_summary":"Read fixture","unfinished_work":null,"key_decisions":"No defects","recommended_next_steps":"None"}}'
 "#).unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+    let unexpected = bin.join("claude");
+    std::fs::write(
+        &unexpected,
+        "#!/bin/sh\nprintf 'unexpected Claude invocation\\n' >&2\nexit 21\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&unexpected, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths([shadow, bin].into_iter().chain(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     )))
     .unwrap();
@@ -111,8 +135,6 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
                 "--test-target",
                 "test/source.test.mjs",
                 "--skip-performance",
-                "--agent",
-                "codex",
                 "--json",
             ]);
         cmd
@@ -149,7 +171,48 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
     assert!(!invalid.status.success());
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("unchanged bytes"));
 
-    let output = command("HEAD^..HEAD").output().expect("focused check");
+    let plan = &preflight;
+    let planned_source = format!(
+        "{}..{}",
+        plan["source"]["base_sha"].as_str().unwrap(),
+        plan["source"]["head_sha"].as_str().unwrap()
+    );
+    let ready = root.path().join("review-checkout");
+    let resume = root.path().join("resume-review");
+    let child = command("HEAD^..HEAD")
+        .args(["--expect-source", &planned_source])
+        .env("CV_REVIEW_READY", &ready)
+        .env("CV_REVIEW_RESUME", &resume)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start focused check");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let checkout = loop {
+        if let Ok(checkout) = std::fs::read_to_string(&ready) {
+            if !checkout.trim().is_empty() {
+                break checkout.trim().to_owned();
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "reviewer did not reach the detached checkout"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_ne!(Path::new(&checkout), repo.canonicalize().unwrap());
+    std::fs::write(repo.join("source.mjs"), "export const value = 99;\n").unwrap();
+    std::fs::write(&resume, "").unwrap();
+    let output = child.wait_with_output().expect("focused check");
+    assert_eq!(
+        std::fs::read_to_string(repo.join("source.mjs")).unwrap(),
+        "export const value = 99;\n"
+    );
+    std::fs::write(repo.join("source.mjs"), "export const value = 2;\n").unwrap();
+    assert!(
+        !Path::new(&checkout).exists(),
+        "owned review checkout should be cleaned up"
+    );
     assert!(
         output.status.success(),
         "stdout={} stderr={}",
@@ -157,6 +220,10 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
         String::from_utf8_lossy(&output.stderr)
     );
     let receipt: Value = serde_json::from_slice(&output.stdout).expect("canonical receipt");
+    assert_eq!(
+        receipt["repo_path"],
+        repo.canonicalize().unwrap().to_str().unwrap()
+    );
     assert_eq!(receipt["verdict"], "passed_with_limits");
     assert_eq!(receipt["stages"]["correctness"]["status"], "passed");
     assert_eq!(receipt["independent_correctness"][0]["status"], "passed");
@@ -168,6 +235,7 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
         receipt["independent_correctness"][1]["status"],
         "no_confidence"
     );
+    assert_eq!(receipt["stages"]["review"]["evidence"]["agent"], "codex");
     assert_eq!(receipt["stages"]["performance"]["status"], "skipped");
     assert_eq!(receipt["stages"]["optimization"]["status"], "skipped");
     assert!(receipt["stages"]["performance"]["target"].is_null());
@@ -240,6 +308,23 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
     let prior_calls = std::fs::read(&calls).expect("fixture review executed");
     assert!(!prior_calls.is_empty());
 
+    let mutated = command("HEAD~2..HEAD")
+        .args(["--task", "Test detached source integrity"])
+        .env("CV_REVIEW_MUTATE", "1")
+        .output()
+        .unwrap();
+    let receipt: Value = serde_json::from_slice(&mutated.stdout).unwrap();
+    let review = &receipt["stages"]["review"];
+    assert_eq!(review["status"], "no_confidence");
+    assert!(review["limitations"]
+        .to_string()
+        .contains("Detached review source changed"));
+    assert_eq!(
+        std::fs::read_to_string(repo.join("source.mjs")).unwrap(),
+        "export const value = 2;\n"
+    );
+    let prior_calls = std::fs::read(&calls).unwrap();
+
     let blocked = command("HEAD~2..HEAD")
         .env("CODEVETTER_REVIEWER", "1")
         .output()
@@ -276,5 +361,15 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
         !fix_data.exists(),
         "guard must precede database/worktree creation"
     );
+    assert_eq!(std::fs::read(&calls).unwrap(), prior_calls);
+
+    std::fs::write(repo.join("source.mjs"), "export const value = 3;\n").unwrap();
+    git(&repo, &["commit", "-am", "moved head"]);
+    let stale_plan = command("HEAD^..HEAD")
+        .args(["--expect-source", &planned_source])
+        .output()
+        .unwrap();
+    assert!(!stale_plan.status.success());
+    assert!(String::from_utf8_lossy(&stale_plan.stderr).contains("source changed after planning"));
     assert_eq!(std::fs::read(&calls).unwrap(), prior_calls);
 }

@@ -203,7 +203,7 @@ pub(crate) fn start(
     profile_path: Option<&Path>,
     metadata: AgentTeamMetadata,
 ) -> Result<Value, String> {
-    let codex_path = resolve_agent_cli_path("codex");
+    let codex_path = resolve_agent_cli_path("codex")?;
     let mut command = Command::new(&codex_path);
     command
         .arg("app-server")

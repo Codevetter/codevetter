@@ -1,3 +1,4 @@
+use crate::agent::DEFAULT_AGENT_EXECUTOR;
 use crate::db::queries;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -142,9 +143,9 @@ const DEFINITIONS: &[NativeSettingDefinition] = &[
         "default_adapter",
         "agents",
         "Default Adapter",
-        "Preferred coding-agent adapter for new work.",
+        "Preferred adapter shown in onboarding. Choose the executor for each review.",
         NativeSettingKind::Choice,
-        "claude-code",
+        DEFAULT_AGENT_EXECUTOR,
         ADAPTERS,
     ),
     definition(

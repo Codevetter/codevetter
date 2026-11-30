@@ -1,3 +1,4 @@
+use crate::agent::DEFAULT_AGENT_EXECUTOR;
 use crate::db::queries::{self, ActivityInput, LocalReviewInput};
 use crate::talk;
 use crate::DbState;
@@ -5,7 +6,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command as StdCommand, Stdio};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -24,6 +25,81 @@ pub fn ensure_review_author() -> Result<(), String> {
         return Err("Independent review workers cannot launch nested CodeVetter reviews; return findings to the author".into());
     }
     Ok(())
+}
+
+pub(super) struct DetachedReviewSource {
+    _directory: tempfile::TempDir,
+    repository: PathBuf,
+    checkout: PathBuf,
+    head: String,
+}
+
+impl DetachedReviewSource {
+    pub(super) fn create(repository: &Path, head: &str) -> Result<Self, String> {
+        let directory = super::sandbox::inference_working_directory(repository)?;
+        let checkout = directory.path().join("checkout");
+        let output = StdCommand::new("git")
+            .args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "worktree",
+                "add",
+                "--detach",
+                "--quiet",
+                "--",
+            ])
+            .arg(&checkout)
+            .arg(head)
+            .current_dir(repository)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| format!("Could not create detached review source: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "Could not create detached review source: {}",
+                String::from_utf8_lossy(&output.stderr)
+                    .chars()
+                    .take(512)
+                    .collect::<String>()
+            ));
+        }
+        let source = Self {
+            _directory: directory,
+            repository: repository.into(),
+            checkout,
+            head: head.into(),
+        };
+        if !source.is_clean() {
+            return Err("Detached review source does not match the approved commit".into());
+        }
+        Ok(source)
+    }
+
+    fn is_clean(&self) -> bool {
+        let git = |arguments: &[&str]| {
+            StdCommand::new("git")
+                .args(arguments)
+                .current_dir(&self.checkout)
+                .output()
+        };
+        git(&["rev-parse", "HEAD"]).is_ok_and(|output| {
+            output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == self.head
+        }) && git(&["status", "--porcelain=v1", "--untracked-files=all"])
+            .is_ok_and(|output| output.status.success() && output.stdout.is_empty())
+    }
+}
+
+impl Drop for DetachedReviewSource {
+    fn drop(&mut self) {
+        let removed = StdCommand::new("git")
+            .args(["worktree", "remove", "--force", "--"])
+            .arg(&self.checkout)
+            .current_dir(&self.repository)
+            .output();
+        if !removed.is_ok_and(|output| output.status.success()) {
+            log::warn!("Could not unregister the owned review checkout");
+        }
+    }
 }
 
 static ACTIVE_REVIEW_CANCELLATIONS: OnceLock<
@@ -121,8 +197,11 @@ pub(crate) fn resolve_cli_path(name: &str) -> String {
     if let Ok(path_var) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path_var) {
             let candidate = dir.join(name);
-            if candidate.is_file() {
-                return candidate.to_string_lossy().into_owned();
+            if is_executable_file(&candidate) {
+                return std::path::absolute(&candidate)
+                    .unwrap_or(candidate)
+                    .to_string_lossy()
+                    .into_owned();
             }
         }
     }
@@ -139,7 +218,7 @@ pub(crate) fn resolve_cli_path(name: &str) -> String {
             format!("/usr/local/bin/{name}"),
         ];
         for c in fallbacks {
-            if std::path::Path::new(&c).is_file() {
+            if is_executable_file(std::path::Path::new(&c)) {
                 return c;
             }
         }
@@ -149,7 +228,20 @@ pub(crate) fn resolve_cli_path(name: &str) -> String {
     name.to_string()
 }
 
-fn read_repo_conventions(repo_path: &str) -> String {
+pub(crate) fn is_executable_file(path: &std::path::Path) -> bool {
+    let Ok(metadata) = path.metadata() else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    metadata.is_file()
+}
+
+fn read_repo_conventions(repo_path: &str, head: &str) -> String {
     const BUDGET: usize = 16 * 1024;
     let candidates = ["CLAUDE.md", "agents.md", "AGENTS.md"];
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -157,15 +249,21 @@ fn read_repo_conventions(repo_path: &str) -> String {
     let mut budget = BUDGET;
 
     for name in candidates {
-        let path = std::path::Path::new(repo_path).join(name);
-        if !path.is_file() {
+        let Ok(output) = StdCommand::new("git")
+            .args(["--no-pager", "show", &format!("{head}:{name}")])
+            .current_dir(repo_path)
+            .output()
+        else {
+            continue;
+        };
+        if !output.status.success() {
             continue;
         }
         let key = name.to_lowercase();
         if !seen.insert(key) {
             continue;
         }
-        let Ok(content) = std::fs::read_to_string(&path) else {
+        let Ok(content) = String::from_utf8(output.stdout) else {
             continue;
         };
         let trimmed = content.trim();
@@ -926,8 +1024,9 @@ async fn ensure_trusted_review_graph_context(
     repo_path: &str,
     expected_head: &str,
     changed_files: &[String],
+    source_root: Option<&str>,
 ) -> Result<(Option<TrustedReviewGraphContext>, bool), String> {
-    {
+    if source_root.is_none() {
         let connection = db.0.lock().map_err(|error| error.to_string())?;
         if let Some(context) =
             build_trusted_review_graph_context(&connection, repo_path, changed_files)
@@ -943,7 +1042,9 @@ async fn ensure_trusted_review_graph_context(
     }
 
     let database = Arc::clone(&db.0);
+    let source_path = source_root.unwrap_or(repo_path).to_string();
     let repo_path = repo_path.to_string();
+    let isolated = source_root.is_some();
     let expected_head = expected_head.to_string();
     let changed_files = changed_files.to_vec();
     tokio::task::spawn_blocking(move || {
@@ -955,7 +1056,7 @@ async fn ensure_trusted_review_graph_context(
             },
         };
 
-        let canonical = std::fs::canonicalize(&repo_path)
+        let canonical = std::fs::canonicalize(&source_path)
             .map_err(|error| format!("Resolve review repository for context: {error}"))?;
         let current_head = StdCommand::new("git")
             .args(["rev-parse", "HEAD"])
@@ -975,7 +1076,7 @@ async fn ensure_trusted_review_graph_context(
         }
 
         let engine = BundledTreeSitterEngine;
-        let snapshot = engine
+        let mut snapshot = engine
             .build(
                 &StructuralGraphBuildInput::full(canonical, Some(current_head)),
                 &StructuralGraphCancellation::default(),
@@ -985,8 +1086,21 @@ async fn ensure_trusted_review_graph_context(
         let connection = database
             .lock()
             .map_err(|_| "Structural review context database is unavailable".to_string())?;
-        persist_snapshot_with_maintenance(&connection, &snapshot)
-            .map_err(|error| format!("Persist exact structural review context: {error}"))?;
+        if isolated {
+            let cursor = snapshot.cursor.as_deref().ok_or("Exact graph cursor is missing")?;
+            snapshot.id = crate::commands::structural_graph::types::present_snapshot_id(
+                &repo_path, Some(&expected_head), &snapshot.engine.version, cursor,
+            );
+            snapshot.repo_path = repo_path.clone();
+        }
+        let already_persisted = isolated && connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM structural_graph_snapshots WHERE id = ?1 AND status = 'ready')",
+            [&snapshot.id], |row| row.get::<_, bool>(0),
+        ).map_err(|error| format!("Check exact persisted structural context: {error}"))?;
+        if !already_persisted {
+            persist_snapshot_with_maintenance(&connection, &snapshot)
+                .map_err(|error| format!("Persist exact structural review context: {error}"))?;
+        }
         let context = trusted_review_graph_context_from_snapshot(
             &snapshot,
             Some(expected_head.clone()),
@@ -1008,7 +1122,7 @@ async fn ensure_trusted_review_graph_context(
         if context.stale || context.current_head.as_deref() != Some(expected_head.as_str()) {
             return Err("Exact structural review context became stale before review".to_string());
         }
-        Ok((Some(context), true))
+        Ok((Some(context), !already_persisted))
     })
     .await
     .map_err(|error| format!("Structural review context worker failed: {error}"))?
@@ -1314,20 +1428,23 @@ async fn read_review_output<R: AsyncRead + Unpin>(
 async fn run_agent_json(
     cli_path: String,
     cli_cmd: &str,
-    repo_path: String,
+    working_directory: String,
     prompt: String,
+    repo_path: &str,
 ) -> Result<(Value, String), String> {
-    run_agent_json_with_limits(
+    run_agent_json_in_checkout(
         cli_path,
         cli_cmd,
-        repo_path,
+        working_directory,
         prompt,
         REVIEW_EXECUTOR_TIMEOUT,
         REVIEW_EXECUTOR_OUTPUT_BYTES,
+        review_cancellation(repo_path),
     )
     .await
 }
 
+#[cfg(test)]
 async fn run_agent_json_with_limits(
     cli_path: String,
     cli_cmd: &str,
@@ -1335,6 +1452,28 @@ async fn run_agent_json_with_limits(
     prompt: String,
     deadline: Duration,
     max_output_bytes: usize,
+) -> Result<(Value, String), String> {
+    let cancellation = review_cancellation(&repo_path);
+    run_agent_json_in_checkout(
+        cli_path,
+        cli_cmd,
+        repo_path,
+        prompt,
+        deadline,
+        max_output_bytes,
+        cancellation,
+    )
+    .await
+}
+
+async fn run_agent_json_in_checkout(
+    cli_path: String,
+    cli_cmd: &str,
+    repo_path: String,
+    prompt: String,
+    deadline: Duration,
+    max_output_bytes: usize,
+    cancellation: Arc<AtomicBool>,
 ) -> Result<(Value, String), String> {
     if !matches!(cli_cmd, "claude" | "gemini" | "codex") {
         return Err(format!("Unsupported review executor: {cli_cmd}"));
@@ -1382,7 +1521,6 @@ async fn run_agent_json_with_limits(
         TimedOut,
         Cancelled,
     }
-    let cancellation = review_cancellation(&repo_path);
     let wait = tokio::select! {
         status = child.wait() => ProcessWait::Completed(status),
         _ = tokio::time::sleep(deadline) => ProcessWait::TimedOut,
@@ -1928,8 +2066,34 @@ pub async fn run_cli_review_core(
     qa_runs: Option<Vec<Value>>,
     standards_pack: Option<String>,
 ) -> Result<Value, String> {
+    run_cli_review_core_at(
+        db,
+        repo_path,
+        diff_range,
+        project_description,
+        change_description,
+        agent,
+        qa_runs,
+        standards_pack,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn run_cli_review_core_at(
+    db: DbState,
+    repo_path: String,
+    diff_range: String,
+    project_description: String,
+    change_description: String,
+    agent: Option<String>,
+    qa_runs: Option<Vec<Value>>,
+    standards_pack: Option<String>,
+    checkout: Option<&DetachedReviewSource>,
+) -> Result<Value, String> {
     ensure_review_author()?;
-    let agent = agent.unwrap_or_else(|| "claude".to_string());
+    let agent = agent.unwrap_or_else(|| DEFAULT_AGENT_EXECUTOR.to_string());
     if !matches!(agent.as_str(), "claude" | "gemini" | "codex") {
         return Err(format!(
             "Unsupported review executor `{agent}`. Choose `claude`, `gemini`, or `codex`."
@@ -1941,6 +2105,18 @@ pub async fn run_cli_review_core(
     // 1. Resolve a safe immutable target and create the zero-model coverage manifest
     // before any provider process starts. Unknown option-like ranges fail closed.
     let target = crate::commands::deterministic_review::resolve_target(&repo_path, &diff_range)?;
+    if checkout.is_some_and(|source| source.head != target.head_sha || !source.is_clean()) {
+        return Err("Detached review source changed before executor dispatch".into());
+    }
+    let source_root = checkout
+        .map(|source| {
+            source
+                .checkout
+                .to_str()
+                .ok_or("Review checkout path must be UTF-8")
+        })
+        .transpose()?;
+    let review_path = source_root.unwrap_or(&repo_path);
     let planning_context = json!({
         "project_description": project_description,
         "change_description": change_description,
@@ -1948,10 +2124,11 @@ pub async fn run_cli_review_core(
         "standards_pack": standards_pack,
     })
     .to_string();
-    let units = crate::commands::deterministic_review::plan_units_with_context(
+    let units = crate::commands::deterministic_review::plan_units_from_checkout(
         &target,
         &agent,
         &planning_context,
+        Path::new(review_path),
     )?;
     let run_id = uuid::Uuid::new_v4().to_string();
     let mut review_manifest =
@@ -2001,7 +2178,7 @@ pub async fn run_cli_review_core(
     };
 
     let blast_summary =
-        crate::commands::blast_radius::compute_blast_radius(&repo_path, &diff_range)
+        crate::commands::blast_radius::compute_blast_radius(review_path, &diff_range)
             .ok()
             .as_ref()
             .and_then(crate::commands::blast_radius::summarize_for_prompt)
@@ -2013,7 +2190,7 @@ pub async fn run_cli_review_core(
         format!("\n{blast_summary}\n")
     };
 
-    let conventions_section = read_repo_conventions(&repo_path);
+    let conventions_section = read_repo_conventions(review_path, &review_manifest.target.head_sha);
 
     // History context (first signals): recent commits on touched files + prior agent summaries + recurring failures.
     // Computed here so the *reviewer agent* sees intent ("why touched files changed before") before judging the new diff.
@@ -2021,7 +2198,7 @@ pub async fn run_cli_review_core(
     let history_section = {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         crate::commands::git::build_compact_history_section_for_prompt(
-            &repo_path,
+            review_path,
             &changed_files,
             &conn,
         )
@@ -2031,12 +2208,13 @@ pub async fn run_cli_review_core(
         &repo_path,
         &review_manifest.target.head_sha,
         &changed_files,
+        source_root,
     )
     .await?;
 
     let plan = build_review_plan(&diff_text, &changed_files);
     let structural_evidence =
-        crate::commands::evidence_pattern::collect_structural_evidence(&repo_path, &changed_files);
+        crate::commands::evidence_pattern::collect_structural_evidence(review_path, &changed_files);
     let evidence_candidates = crate::commands::evidence_pattern::generate_evidence_candidates(
         crate::commands::evidence_pattern::EvidenceCandidateInput {
             changed_files: &changed_files,
@@ -2058,9 +2236,11 @@ pub async fn run_cli_review_core(
     );
     let evidence_procedure_steps_json =
         serde_json::to_value(&evidence_procedure_steps).unwrap_or_else(|_| json!([]));
-    let native_repo_graph = {
+    let native_repo_graph = if checkout.is_none() {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         load_latest_native_repo_graph(&conn, &repo_path)
+    } else {
+        None
     };
     let trusted_paths = derive_native_review_paths(native_repo_graph.as_ref(), &changed_files);
     let review_memory_graph = build_review_memory_graph(
@@ -2187,9 +2367,11 @@ pub async fn run_cli_review_core(
                 &specialist_block,
                 &batch_diff,
             );
-            let prompt = {
+            let prompt = if checkout.is_none() {
                 let conn = db.0.lock().map_err(|e| e.to_string())?;
                 maybe_prepend_talk_context(&conn, &repo_path, &base_prompt)
+            } else {
+                base_prompt
             };
             specialist_prompts.push(ReviewPromptJob {
                 specialist: *specialist,
@@ -2227,23 +2409,25 @@ pub async fn run_cli_review_core(
             let cli_path = cli_path.clone();
             let cli_cmd = cli_cmd.to_string();
             let repo_path = repo_path.clone();
+            let review_path = review_path.to_string();
             join_set.spawn(async move {
                 let started_at = crate::timeutil::now_rfc3339();
-                let outcome = run_agent_json(cli_path, &cli_cmd, repo_path, job.prompt)
-                    .await
-                    .map(|(mut parsed, raw_output)| {
-                        if let Some(obj) = parsed.as_object_mut() {
-                            obj.insert(
-                                "specialist".to_string(),
-                                json!({
-                                    "id": job.specialist.id,
-                                    "name": job.specialist.name,
-                                    "focus": job.specialist.focus,
-                                }),
-                            );
-                        }
-                        (parsed, raw_output)
-                    });
+                let outcome =
+                    run_agent_json(cli_path, &cli_cmd, review_path, job.prompt, &repo_path)
+                        .await
+                        .map(|(mut parsed, raw_output)| {
+                            if let Some(obj) = parsed.as_object_mut() {
+                                obj.insert(
+                                    "specialist".to_string(),
+                                    json!({
+                                        "id": job.specialist.id,
+                                        "name": job.specialist.name,
+                                        "focus": job.specialist.focus,
+                                    }),
+                                );
+                            }
+                            (parsed, raw_output)
+                        });
                 (idx, started_at, outcome)
             });
             next += 1;
@@ -2253,6 +2437,13 @@ pub async fn run_cli_review_core(
             let (idx, started_at, outcome) = joined.map_err(|e| format!("Task join error: {e}"))?;
             results[idx] = Some((started_at, outcome));
         }
+    }
+
+    if checkout.is_some_and(|source| !source.is_clean()) {
+        review_manifest.stale = true;
+        let conn = db.0.lock().map_err(|e| e.to_string())?;
+        crate::commands::deterministic_review::persist_manifest(&conn, &review_manifest, "stale")?;
+        return Err("Detached review source changed during specialist execution".into());
     }
 
     for (idx, slot) in results.into_iter().enumerate() {
@@ -2334,13 +2525,15 @@ pub async fn run_cli_review_core(
             review_manifest.units[index].coverage_state =
                 crate::commands::deterministic_review::ReviewCoverageState::Reviewed;
             review_manifest.units[index].coverage_reason = None;
-            let conn = db.0.lock().map_err(|e| e.to_string())?;
-            crate::commands::deterministic_review::persist_unit_checkpoint(
-                &conn,
-                &review_manifest,
-                &review_manifest.units[index],
-                outputs,
-            )?;
+            if checkout.is_none() {
+                let conn = db.0.lock().map_err(|e| e.to_string())?;
+                crate::commands::deterministic_review::persist_unit_checkpoint(
+                    &conn,
+                    &review_manifest,
+                    &review_manifest.units[index],
+                    outputs,
+                )?;
+            }
         }
     }
     if specialist_outputs.is_empty() {
@@ -2365,7 +2558,7 @@ pub async fn run_cli_review_core(
     let mut prequalification_diagnostics = Vec::new();
     for output in &mut specialist_outputs {
         let qualified = crate::commands::deterministic_review::qualify_candidates(
-            &repo_path,
+            review_path,
             &changed_files,
             findings_from(output),
         );
@@ -2403,8 +2596,9 @@ pub async fn run_cli_review_core(
         match run_agent_json(
             cli_path.clone(),
             cli_cmd,
-            repo_path.clone(),
+            review_path.to_string(),
             coordinator_prompt.clone(),
+            &repo_path,
         )
         .await
         {
@@ -2481,7 +2675,8 @@ pub async fn run_cli_review_core(
     // dedupe, scoring, persistence, proof, or actionable UI.
     let final_candidates = findings_from(&parsed);
     review_manifest.stale =
-        !crate::commands::deterministic_review::target_is_current(&review_manifest.target);
+        !crate::commands::deterministic_review::target_is_current(&review_manifest.target)
+            || checkout.is_some_and(|source| !source.is_clean());
     if review_manifest.stale {
         for diagnostic in &mut prequalification_diagnostics {
             diagnostic.state =
@@ -2493,6 +2688,22 @@ pub async fn run_cli_review_core(
             stale: prequalification_diagnostics.len(),
             ..Default::default()
         };
+    }
+    if checkout.is_some() && !review_manifest.stale && !review_manifest.cancelled {
+        let conn = db.0.lock().map_err(|e| e.to_string())?;
+        for (unit, outputs) in review_manifest.units.iter().zip(&unit_outputs) {
+            if matches!(
+                unit.coverage_state,
+                crate::commands::deterministic_review::ReviewCoverageState::Reviewed
+            ) {
+                crate::commands::deterministic_review::persist_unit_checkpoint(
+                    &conn,
+                    &review_manifest,
+                    unit,
+                    outputs,
+                )?;
+            }
+        }
     }
     let qualified = if review_manifest.stale {
         crate::commands::deterministic_review::invalidate_candidates(
@@ -2508,7 +2719,7 @@ pub async fn run_cli_review_core(
         )
     } else {
         crate::commands::deterministic_review::qualify_candidates(
-            &repo_path,
+            review_path,
             &changed_files,
             final_candidates,
         )
@@ -2934,7 +3145,9 @@ pub async fn fix_findings(
     findings: Vec<Value>,
     agent: Option<String>,
 ) -> Result<Value, String> {
-    let agent = agent.unwrap_or_else(|| "claude".to_string());
+    let agent = agent
+        .filter(|value| matches!(value.as_str(), "claude" | "claude-code" | "gemini"))
+        .ok_or("This legacy fix workflow requires an explicit Claude or Gemini executor. For Codex, use an isolated fix attempt.")?;
     let start_time = std::time::Instant::now();
 
     // Try to create a worktree for isolated fixes; fall back to main repo on failure
@@ -3033,10 +3246,7 @@ pub async fn fix_findings(
         result
     };
 
-    let cli_cmd = match agent.as_str() {
-        "gemini" => "gemini",
-        _ => "claude",
-    };
+    let cli_cmd = agent_cli_label(&agent)?;
     let cli_path = resolve_cli_path(cli_cmd);
 
     // Spawn in a blocking thread so we don't block the Tauri event loop
@@ -3367,12 +3577,13 @@ pub async fn revert_diff_hunk(
     }))
 }
 
-pub(crate) fn resolve_agent_cli_path(agent: &str) -> String {
-    match agent {
+pub(crate) fn resolve_agent_cli_path(agent: &str) -> Result<String, String> {
+    let label = agent_cli_label(agent)?;
+    Ok(match agent {
         "cursor" => {
             let cursor_agent = resolve_cli_path("cursor-agent");
             if std::path::Path::new(&cursor_agent).is_file() {
-                return cursor_agent;
+                return Ok(cursor_agent);
             }
             resolve_cli_path("agent")
         }
@@ -3380,27 +3591,25 @@ pub(crate) fn resolve_agent_cli_path(agent: &str) -> String {
             for name in ["cmd", "command-code", "commandcode", "cmdc"] {
                 let candidate = resolve_cli_path(name);
                 if std::path::Path::new(&candidate).is_file() {
-                    return candidate;
+                    return Ok(candidate);
                 }
             }
             resolve_cli_path("cmd")
         }
-        "codex" => resolve_cli_path("codex"),
-        "grok" => resolve_cli_path("grok"),
-        "gemini" => resolve_cli_path("gemini"),
-        _ => resolve_cli_path("claude"),
-    }
+        _ => resolve_cli_path(label),
+    })
 }
 
-pub(crate) fn agent_cli_label(agent: &str) -> &'static str {
-    match agent {
+pub(crate) fn agent_cli_label(agent: &str) -> Result<&'static str, String> {
+    Ok(match agent {
         "gemini" => "gemini",
         "codex" => "codex",
         "grok" => "grok",
         "cursor" => "cursor",
         "command-code" => "cmd",
-        _ => "claude",
-    }
+        "claude" | "claude-code" => "claude",
+        _ => return Err(format!("Unsupported agent executor `{agent}`.")),
+    })
 }
 
 pub(crate) fn unwrap_agent_envelope(agent: &str, raw: &str) -> String {
@@ -3569,6 +3778,15 @@ pub async fn get_standards_pack_usage(db: State<'_, DbState>) -> Result<Value, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_executor_resolution_requires_a_known_name() {
+        assert_eq!(agent_cli_label("codex").unwrap(), "codex");
+        assert_eq!(agent_cli_label("claude").unwrap(), "claude");
+        assert_eq!(agent_cli_label("claude-code").unwrap(), "claude");
+        assert!(resolve_agent_cli_path("").is_err());
+        assert!(resolve_agent_cli_path("unknown").is_err());
+    }
 
     /// Generate CodeVetter's public-benchmark comparator outputs by running
     /// every `benchmarks/public-catch-rate/cases/<id>/` through the REAL production review
@@ -3869,6 +4087,7 @@ mod tests {
                     &repo_path,
                     &head,
                     &changed_files,
+                    None,
                 ))
                 .expect("build exact context");
 

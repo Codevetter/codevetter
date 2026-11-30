@@ -16,15 +16,15 @@ use crate::{db, DbState};
 
 use super::cross_review;
 use super::evidence_scope::{
-    resolve_evidence_scope, test_imports_changed_source, EvidenceScopeCandidate,
+    resolve_with_source, test_imports_changed_source, EvidenceScopeCandidate,
     EvidenceScopeConsumer, EvidenceScopeInput, EvidenceScopeKind, EvidenceScopePlan,
 };
-use super::review::run_cli_review_core;
+use super::review::{run_cli_review_core_at, DetachedReviewSource};
 use super::spec_coverage::{
     compose_spec_coverage, load_spec_packet, validate_selected_requirements, SpecCoverageReceipt,
     SpecEvidenceReference, SpecExecutionOutcome,
 };
-use super::trex_preview::{resolve_scope_change, TrexSourceReceipt};
+use super::trex_preview::{resolve_scope_change, TrexChangeKind, TrexSourceReceipt};
 
 const MAX_RUNTIME_OUTPUT_BYTES: usize = 512 * 1024;
 const RUNTIME_DEADLINE: Duration = Duration::from_secs(10 * 60);
@@ -157,6 +157,7 @@ pub struct LocalCheckProgress {
 pub struct LocalCheckInput {
     pub repo_path: PathBuf,
     pub change: String,
+    pub expected_source: Option<String>,
     pub task: String,
     pub standards_pack: Option<String>,
     pub standards_context: Option<String>,
@@ -197,6 +198,7 @@ where
         repo_path,
         repo_text,
         source,
+        diff_range,
         spec_packet,
         test_plan,
         correctness_selection,
@@ -206,7 +208,6 @@ where
         performance_target,
         performance_selection_limitation,
     } = prepared;
-    let diff_range = format!("{}...{}", source.base_sha, source.head_sha);
     let mut review_task = compose_review_task(&input.task, spec_packet.as_ref());
     if let Some(context) = input
         .standards_context
@@ -285,6 +286,33 @@ where
     if !input.skip_performance {
         on_progress(progress_for_stage("performance", &performance));
     }
+    let approved = require_checked_out_head(&repo_path, &source.head_sha)
+        .and_then(|()| canonical_clean_repository(&repo_path).map(|_| ()));
+    let (primary_correctness, correctness, performance) = if let Err(error) = &approved {
+        let drifted = |stage: LocalCheckStage| {
+            if stage.status == LocalCheckStatus::Skipped {
+                return stage;
+            }
+            let target = stage.target;
+            LocalCheckStage {
+                status: LocalCheckStatus::NoConfidence,
+                duration_ms: stage.duration_ms,
+                target,
+                evidence: json!({}),
+                limitations: vec![format!("Live checkout changed while checks ran: {error}")],
+            }
+        };
+        for run in &mut independent_correctness {
+            run.stage = drifted(run.stage.clone());
+        }
+        (
+            drifted(primary_correctness),
+            drifted(correctness),
+            drifted(performance),
+        )
+    } else {
+        (primary_correctness, correctness, performance)
+    };
     let mut review_runtime_context = vec![
         runtime_stage_review_context("correctness", &primary_correctness),
         runtime_stage_review_context("performance", &performance),
@@ -301,25 +329,31 @@ where
         stage: "review",
         state: "running",
     });
-    let review = run_review_stage(
-        db,
-        &repo_text,
-        &diff_range,
-        &review_task,
-        &input.review_agent,
-        review_runtime_context,
-        |stage, state| on_progress(LocalCheckProgress { stage, state }),
-    )
-    .await;
+    let review =
+        match approved.and_then(|()| DetachedReviewSource::create(&repo_path, &source.head_sha)) {
+            Ok(checkout) => {
+                run_review_stage(
+                    db,
+                    &repo_text,
+                    &diff_range,
+                    &review_task,
+                    &input.review_agent,
+                    runtime_context_for_pinned_source(review_runtime_context),
+                    &checkout,
+                    |stage, state| on_progress(LocalCheckProgress { stage, state }),
+                )
+                .await
+            }
+            Err(error) => no_confidence_stage(Instant::now(), None, error),
+        };
     on_progress(progress_for_stage("review", &review));
     let optimization = if input.skip_performance {
         skipped_performance_stage()
     } else {
         optimization_stage(
             &repo_path,
-            &source.base_sha,
+            &diff_range,
             &input.task,
-            &input.review_agent,
             correctness_target.as_ref(),
             performance_target,
             baseline.as_deref(),
@@ -663,6 +697,7 @@ struct PreparedLocalCheck {
     repo_path: PathBuf,
     repo_text: String,
     source: TrexSourceReceipt,
+    diff_range: String,
     spec_packet: Option<super::spec_coverage::SpecPacket>,
     test_plan: Result<EvidenceScopePlan, String>,
     correctness_selection: Option<CorrectnessSelection>,
@@ -687,19 +722,25 @@ async fn prepare_local_check(input: &LocalCheckInput) -> Result<PreparedLocalChe
     }
     let repo_text = repo_path.to_string_lossy().into_owned();
     let source = resolve_scope_change(&repo_text, &input.change).await?;
+    if let Some(expected) = &input.expected_source {
+        let resolved = format!("{}..{}", source.base_sha, source.head_sha);
+        if *expected != resolved {
+            return Err("The source changed after planning. Plan the review again.".into());
+        }
+    }
     require_checked_out_head(&repo_path, &source.head_sha)?;
+    let separator = match source.kind {
+        TrexChangeKind::Range if !source.input.contains("...") => "..",
+        _ => "...",
+    };
+    let diff_range = format!("{}{separator}{}", source.base_sha, source.head_sha);
     let spec_packet = load_spec_packet(&repo_path, &input.spec_paths)?;
     validate_selected_requirements(spec_packet.as_ref(), &input.selected_requirement_ids)?;
-    let test_plan = discover_plan(&repo_text, &input.change, EvidenceScopeConsumer::Testing).await;
+    let test_plan = discover_plan(&repo_text, &source, EvidenceScopeConsumer::Testing).await;
     let performance_plan = if input.skip_performance {
         Err("Performance deliberately skipped; no performance result is claimed".into())
     } else {
-        discover_plan(
-            &repo_text,
-            &input.change,
-            EvidenceScopeConsumer::Performance,
-        )
-        .await
+        discover_plan(&repo_text, &source, EvidenceScopeConsumer::Performance).await
     };
     let correctness_target = select_target(input.test_target.clone(), test_plan.as_ref().ok());
     let correctness_selection = correctness_selection(
@@ -727,6 +768,7 @@ async fn prepare_local_check(input: &LocalCheckInput) -> Result<PreparedLocalChe
         repo_path,
         repo_text,
         source,
+        diff_range,
         spec_packet,
         test_plan,
         correctness_selection,
@@ -952,6 +994,7 @@ async fn run_review_stage<F>(
     task: &str,
     agent: &str,
     runtime_context: Vec<Value>,
+    checkout: &DetachedReviewSource,
     on_cross_progress: F,
 ) -> LocalCheckStage
 where
@@ -965,12 +1008,13 @@ where
             diff_range,
             task,
             runtime_context,
+            checkout,
             started,
             on_cross_progress,
         )
         .await;
     }
-    match run_cli_review_core(
+    match run_cli_review_core_at(
         db,
         repo_path.to_string(),
         diff_range.to_string(),
@@ -979,6 +1023,7 @@ where
         Some(agent.to_string()),
         Some(runtime_context),
         None,
+        Some(checkout),
     )
     .await
     {
@@ -993,6 +1038,7 @@ async fn run_cross_review_stage<F>(
     diff_range: &str,
     task: &str,
     runtime_context: Vec<Value>,
+    checkout: &DetachedReviewSource,
     started: Instant,
     mut on_progress: F,
 ) -> LocalCheckStage
@@ -1027,7 +1073,7 @@ where
         }
     };
     let run_pass = |agent: &str, db: DbState, context: Vec<Value>| {
-        run_cli_review_core(
+        run_cli_review_core_at(
             db,
             repo_path.to_string(),
             diff_range.to_string(),
@@ -1036,6 +1082,7 @@ where
             Some(agent.to_string()),
             Some(context),
             None,
+            Some(checkout),
         )
     };
     on_progress("review_claude", "running");
@@ -1191,17 +1238,30 @@ fn runtime_stage_review_context(kind: &str, stage: &LocalCheckStage) -> Value {
     })
 }
 
+fn runtime_context_for_pinned_source(mut context: Vec<Value>) -> Vec<Value> {
+    for stage in &mut context {
+        // Package tools still execute in the primary checkout. Share verdict
+        // metadata with reviewers, but do not forward live output as source.
+        stage["notes"] =
+            json!("Runtime ran in the primary checkout. Raw evidence is retained in the receipt.");
+    }
+    context
+}
+
 async fn discover_plan(
     repo_path: &str,
-    change: &str,
+    source: &TrexSourceReceipt,
     consumer: EvidenceScopeConsumer,
 ) -> Result<EvidenceScopePlan, String> {
-    resolve_evidence_scope(EvidenceScopeInput {
-        repo_path: repo_path.to_string(),
-        kind: EvidenceScopeKind::Change,
-        value: Some(change.to_string()),
-        consumer,
-    })
+    resolve_with_source(
+        EvidenceScopeInput {
+            repo_path: repo_path.to_string(),
+            kind: EvidenceScopeKind::Change,
+            value: Some(source.input.clone()),
+            consumer,
+        },
+        Some(source),
+    )
     .await
 }
 
@@ -1700,9 +1760,8 @@ fn resolve_runtime_cli() -> Result<PathBuf, String> {
 #[allow(clippy::too_many_arguments)]
 fn optimization_stage(
     repo_path: &Path,
-    base_sha: &str,
+    diff_range: &str,
     task: &str,
-    review_agent: &str,
     correctness_target: Option<&LocalCheckTarget>,
     target: Option<LocalCheckTarget>,
     baseline_repo: Option<&Path>,
@@ -1754,9 +1813,8 @@ fn optimization_stage(
     }
     let command = render_candidate_command(
         repo_path,
-        base_sha,
+        diff_range,
         task,
-        review_agent,
         correctness_target,
         &target,
         samples,
@@ -1787,9 +1845,8 @@ fn optimization_stage(
 
 fn render_candidate_command(
     repo_path: &Path,
-    base_sha: &str,
+    diff_range: &str,
     task: &str,
-    review_agent: &str,
     correctness_target: Option<&LocalCheckTarget>,
     target: &LocalCheckTarget,
     samples: u8,
@@ -1826,11 +1883,16 @@ fn render_candidate_command(
         .iter()
         .map(|id| format!(" --requirement {}", shell_token(id)))
         .collect::<String>();
+    let (base, separator) = diff_range
+        .split_once("...")
+        .map(|(base, _)| (base, "..."))
+        .or_else(|| diff_range.split_once("..").map(|(base, _)| (base, "..")))
+        .expect("resolved review comparison");
     format!(
         "codevetter check --repo <candidate-worktree> --range {} --task {} --agent {}{}{}{} --perf-adapter {} --perf-target {}{} --baseline-repo {} --samples {} --warmups {} --timeout-ms {}",
-        shell_token(&format!("{base_sha}...HEAD")),
+        shell_token(&format!("{base}{separator}HEAD")),
         shell_token(task),
-        shell_token(review_agent),
+        crate::agent::DEFAULT_AGENT_EXECUTOR,
         correctness,
         specs,
         requirements,
@@ -2264,6 +2326,7 @@ mod tests {
         let mut input = LocalCheckInput {
             repo_path: repo.path().into(),
             change: "HEAD~1..HEAD".into(),
+            expected_source: None,
             task: "Preserve persistence".into(),
             standards_pack: None,
             standards_context: None,
@@ -2516,9 +2579,8 @@ mod tests {
         };
         let command = render_candidate_command(
             Path::new("/tmp/baseline"),
-            &"a".repeat(40),
+            &format!("{}..{}", "a".repeat(40), "b".repeat(40)),
             "Preserve parser output",
-            "codex",
             Some(&correctness),
             &performance,
             3,
@@ -2529,6 +2591,7 @@ mod tests {
         );
         assert!(command.contains("--task 'Preserve parser output'"));
         assert!(command.contains("--agent codex"));
+        assert!(command.contains(&format!("--range {}..HEAD", "a".repeat(40))));
         assert!(command.contains("--test-target test/parser.test.mjs"));
         assert!(command.contains("--perf-target test/parser.performance.test.mjs"));
         assert!(command.contains("--spec docs/parser.md"));

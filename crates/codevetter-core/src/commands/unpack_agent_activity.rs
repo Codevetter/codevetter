@@ -30,7 +30,10 @@ pub fn emit_unpack_agent_activity(
 }
 
 pub fn agent_uses_stream_json(agent: &str) -> bool {
-    matches!(agent, "claude" | "command-code" | "codex" | "grok")
+    matches!(
+        agent,
+        "claude" | "claude-code" | "command-code" | "codex" | "grok"
+    )
 }
 
 pub fn ingest_agent_stream_line(
@@ -44,7 +47,7 @@ pub fn ingest_agent_stream_line(
     }
 
     match agent {
-        "claude" | "command-code" => ingest_claude_stream_line(trimmed, assembled),
+        "claude" | "claude-code" | "command-code" => ingest_claude_stream_line(trimmed, assembled),
         "codex" => ingest_codex_stream_line(trimmed, assembled),
         "grok" => ingest_grok_stream_line(trimmed, assembled),
         _ => ingest_plain_stream_line(trimmed, assembled),
@@ -58,7 +61,9 @@ pub fn finalize_assembled_output(agent: &str, raw: &str, assembled: &str) -> Str
     let mut rebuilt = String::new();
     for line in raw.lines() {
         match agent {
-            "claude" | "command-code" => append_claude_text_line(line.trim(), &mut rebuilt),
+            "claude" | "claude-code" | "command-code" => {
+                append_claude_text_line(line.trim(), &mut rebuilt)
+            }
             "codex" => append_codex_text_line(line.trim(), &mut rebuilt),
             "grok" => append_grok_text_line(line.trim(), &mut rebuilt),
             _ => {}
@@ -451,9 +456,13 @@ mod tests {
     #[test]
     fn assembles_claude_text_blocks() {
         let line = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"{\"ok\":true}"}]}}"#;
-        let mut assembled = String::new();
-        ingest_claude_stream_line(line, &mut assembled);
-        assert!(assembled.contains("ok"));
+        for agent in ["claude", "claude-code"] {
+            assert!(agent_uses_stream_json(agent));
+            let mut assembled = String::new();
+            ingest_agent_stream_line(agent, line, &mut assembled);
+            assert_eq!(assembled, r#"{"ok":true}"#);
+            assert_eq!(finalize_assembled_output(agent, line, ""), assembled);
+        }
     }
 
     #[test]

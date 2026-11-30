@@ -148,10 +148,10 @@ struct PremiumOnboardingView: View {
 
   private var agentStep: some View {
     VStack(alignment: .leading, spacing: 20) {
-      PremiumFieldLabel("DEFAULT REVIEW AGENT")
-      Text("choose the worker. keep proof independent.").font(EvidenceStyle.headingFont(27))
+      PremiumFieldLabel("LOCAL AGENT SETUP")
+      Text("check what’s installed.").font(EvidenceStyle.headingFont(27))
       Text(
-        "This selects the default local agent adapter. It does not grant repository, network, or credential authority."
+        "Save the adapter you checked during setup. New reviews start with Codex. Choose Claude in the review you want it to run."
       )
       .font(.system(size: 11))
       .foregroundStyle(.secondary)

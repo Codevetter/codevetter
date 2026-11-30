@@ -15,7 +15,7 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 use super::structural_graph::language::SupportedLanguage;
-use super::trex_preview::resolve_scope_change;
+use super::trex_preview::{resolve_scope_change, TrexSourceReceipt};
 
 const MAX_GIT_OUTPUT_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_FILES: usize = 5_000;
@@ -112,7 +112,14 @@ pub async fn resolve_evidence_scope(
     resolve(input).await
 }
 
-pub(crate) async fn resolve(mut input: EvidenceScopeInput) -> Result<EvidenceScopePlan, String> {
+pub(crate) async fn resolve(input: EvidenceScopeInput) -> Result<EvidenceScopePlan, String> {
+    resolve_with_source(input, None).await
+}
+
+pub(super) async fn resolve_with_source(
+    mut input: EvidenceScopeInput,
+    pinned_source: Option<&TrexSourceReceipt>,
+) -> Result<EvidenceScopePlan, String> {
     let root = canonical_repository(&input.repo_path)?;
     input.repo_path = root.to_string_lossy().into_owned();
     let original_input = normalize_intent(input.kind, input.value)?;
@@ -139,14 +146,21 @@ pub(crate) async fn resolve(mut input: EvidenceScopeInput) -> Result<EvidenceSco
             ],
         ),
         EvidenceScopeKind::Change => {
-            let source = resolve_scope_change(
-                &input.repo_path,
-                original_input.as_deref().unwrap_or_default(),
-            )
-            .await?;
+            let resolved;
+            let source = match pinned_source {
+                Some(source) => source,
+                None => {
+                    resolved = resolve_scope_change(
+                        &input.repo_path,
+                        original_input.as_deref().unwrap_or_default(),
+                    )
+                    .await?;
+                    &resolved
+                }
+            };
             priority_source_qualified &= source.head_sha == repository_revision;
             (
-                source.changed_paths,
+                source.changed_paths.clone(),
                 vec![format!(
                     "Change scope is pinned to {}..{}.",
                     short_revision(&source.base_sha),

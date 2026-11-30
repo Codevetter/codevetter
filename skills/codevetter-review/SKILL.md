@@ -28,7 +28,7 @@ For tests-plus-review work, use `--skip-performance` when listed in installed he
 
 ## Execute and assess
 
-For crucial implementation changes, use [engineering](../codevetter-engineering/SKILL.md)'s automatic independent-executor policy: Codex author → Claude review; Claude author → Codex review. The owner's standing authorization covers the already configured local CLIs. Do not ask again or stop at preflight when that path can run. A worker already acting as the independent reviewer must return its own findings without recursively invoking CodeVetter or another model review.
+For crucial implementation changes, use [engineering](../codevetter-engineering/SKILL.md)'s independent-review workflow and select an authorized executor explicitly. In Fleet use Codex by default. Claude and `cross` require explicit permission for the current task, including retries and fallbacks. If the required reviewer is unavailable, continue native checks and report the evidence gap. An independent reviewer must return findings without recursively invoking CodeVetter or another model review.
 
 When the requested review authorizes the selected configured provider and project checks, run the same `check` input without `--preflight` and with an explicit `--agent claude|codex|gemini`. Keep `cross` opt-in: the repository's prior synthetic comparison found substantial latency and finding burden for one additional low-severity label. Do not switch executors silently or interpret implicit skill selection as provider approval.
 

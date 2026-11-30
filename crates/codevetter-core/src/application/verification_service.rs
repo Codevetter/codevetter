@@ -268,6 +268,7 @@ mod tests {
             LocalCheckInput {
                 repo_path: repo.path().to_path_buf(),
                 change: "HEAD^...HEAD".into(),
+                expected_source: None,
                 task: "Preserve the source contract".into(),
                 standards_pack: None,
                 standards_context: None,

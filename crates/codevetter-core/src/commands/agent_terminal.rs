@@ -538,7 +538,7 @@ fn start_agent_terminal_impl(
 
     let cwd = resolve_cwd(cwd.as_deref())?;
     let profile_path = resolve_agent_profile_path(provider, profile_path.as_deref())?;
-    let agent_path = resolve_agent_cli_path(provider.as_str());
+    let agent_path = resolve_agent_cli_path(provider.as_str())?;
     let resume_session_id = resume_session_id
         .as_deref()
         .map(str::trim)
@@ -1787,7 +1787,7 @@ struct CodexCommandOutput {
 }
 
 fn load_codex_warp_plugin_status() -> Result<CodexWarpPluginStatus, String> {
-    let codex_path = resolve_agent_cli_path("codex");
+    let codex_path = resolve_agent_cli_path("codex")?;
     let marketplace = run_codex_command(&codex_path, &["plugin", "marketplace", "list"]);
     let plugins = run_codex_command(&codex_path, &["plugin", "list"]);
 

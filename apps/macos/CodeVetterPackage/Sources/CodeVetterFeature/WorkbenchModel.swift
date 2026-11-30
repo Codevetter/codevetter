@@ -51,15 +51,32 @@ public final class WorkbenchModel {
   public var section: WorkbenchSection = .review
   public var commandPalettePresented = false
   public var selectedCapabilityID = "verification.local_check"
-  public var repositoryPath = ""
-  public var change = "main...HEAD"
+  public var repositoryPath = "" {
+    didSet { if repositoryPath != oldValue { reviewAgent = "codex" } }
+  }
+  public var change = "main...HEAD" {
+    didSet { if change != oldValue { reviewAgent = "codex" } }
+  }
   var reviewScopeIsPinned = false
-  public var task = ""
-  public var reviewAgent = "claude"
+  public var task = "" {
+    didSet { if task != oldValue { reviewAgent = "codex" } }
+  }
+  public var reviewAgent = "codex" {
+    didSet {
+      guard reviewAgent != oldValue else { return }
+      reviewOptInSource =
+        reviewAgent != "codex" && reviewPlanFingerprint == reviewInputFingerprint(executor: oldValue)
+        ? preflightReceipt?.source.resolvedRange : nil
+    }
+  }
   public var choosingRepository = false
   public var choosingSpecs = false
-  public var specPaths: [String] = []
-  public var selectedRequirementIDs: Set<String> = []
+  public var specPaths: [String] = [] {
+    didSet { if specPaths != oldValue { reviewAgent = "codex" } }
+  }
+  public var selectedRequirementIDs: Set<String> = [] {
+    didSet { if selectedRequirementIDs != oldValue { reviewAgent = "codex" } }
+  }
   public var specIssue: String?
   public var verificationState: VerificationState = .ready
   public var statusMessage = "Select a repository and describe the intended behavior."
@@ -79,7 +96,9 @@ public final class WorkbenchModel {
   public var fixPacketReceipt: AgentFixPacketReceipt?
   public var fixPacketLoading = false
   public var fixPacketIssue: String?
-  public var fixAttemptAgent = "codex"
+  public var fixAttemptAgent = "codex" {
+    didSet { if fixAttemptAgent != oldValue { fixAttemptConfirmed = false } }
+  }
   public var fixAttemptConfirmed = false
   public var fixAttemptDiscardConfirmed = false
   public var fixAttemptReceipt: FixAttemptReceipt?
@@ -209,7 +228,7 @@ public final class WorkbenchModel {
   public var onboardingReceipt: OnboardingReceipt?
   public var onboardingPresented = false
   public var onboardingStep = 0
-  public var onboardingDefaultAdapter = "claude-code"
+  public var onboardingDefaultAdapter = "codex"
   public var onboardingLoading = false
   public var onboardingIssue: String?
   public var settingsReceipt: NativeSettingsReceipt?
@@ -253,6 +272,7 @@ public final class WorkbenchModel {
   private var runTask: Task<Void, Never>?
   private var activeReviewRequestID: String?
   private var reviewPlanFingerprint: String?
+  private var reviewOptInSource: String?
   private var xrayPreviewFingerprint: String?
   private var xrayTask: Task<Void, Never>?
   private var fixPacketTask: Task<Void, Never>?
@@ -339,9 +359,24 @@ public final class WorkbenchModel {
   }
 
   public var reviewInputFingerprint: String {
-    ([repositoryPath, change, task, reviewAgent] + specPaths.sorted()
+    reviewInputFingerprint(executor: reviewAgent)
+  }
+
+  private func reviewInputFingerprint(executor: String) -> String {
+    ([repositoryPath, change, task, executor] + specPaths.sorted()
       + selectedRequirementIDs.sorted())
       .joined(separator: "\u{0}")
+  }
+
+  func bindReviewOptIn(to source: VerificationSource, executor: String) -> Bool {
+    guard reviewAgent == executor, executor != "codex" else { return true }
+    let resolved = source.resolvedRange
+    if let approved = reviewOptInSource, approved != resolved {
+      reviewAgent = "codex"
+      return false
+    }
+    reviewOptInSource = resolved
+    return true
   }
 
   public var isBusy: Bool {
@@ -814,6 +849,7 @@ public final class WorkbenchModel {
   public func resetVerification() {
     runner.cancel(requestID: activeReviewRequestID)
     runTask?.cancel()
+    reviewAgent = "codex"
     clearProof()
     verificationState = .ready
     statusMessage = "Ready to plan another executable verification."
@@ -940,6 +976,8 @@ public final class WorkbenchModel {
   public func executeFixAttempt() {
     guard let packet = fixPacketReceipt, canExecuteFixAttempt else { return }
     let selected = fixPacketSelectedFindingIDs.sorted()
+    let agent = fixAttemptAgent
+    fixAttemptConfirmed = false
     fixAttemptLoading = true
     fixAttemptIssue = nil
     fixAttemptReceipt = nil
@@ -947,6 +985,7 @@ public final class WorkbenchModel {
     fixAttemptTask = Task { [weak self] in
       guard let self else { return }
       defer {
+        fixAttemptAgent = "codex"
         fixAttemptLoading = false
         fixAttemptTask = nil
       }
@@ -954,7 +993,7 @@ public final class WorkbenchModel {
         let attempt = try await runner.executeFixAttempt(
           runID: packet.runID,
           findingIDs: selected,
-          agent: fixAttemptAgent
+          agent: agent
         )
         guard !Task.isCancelled else { return }
         fixAttemptReceipt = attempt
@@ -2896,8 +2935,11 @@ public final class WorkbenchModel {
       task: task,
       reviewAgent: reviewAgent,
       specPaths: specPaths,
-      selectedRequirementIDs: selectedRequirementIDs.sorted()
+      selectedRequirementIDs: selectedRequirementIDs.sorted(),
+      expectedSource: preflight ? nil : preflightReceipt?.source
     )
+    // A review's explicit executor selection only authorizes this execution.
+    if !preflight { reviewAgent = "codex" }
     runTask = Task { [weak self] in
       guard let self else { return }
       defer {
@@ -2916,6 +2958,12 @@ public final class WorkbenchModel {
           preflightReceipt = result.receipt
           preflightReceiptJSON = result.rawJSON
           reviewPlanFingerprint = inputFingerprint
+          guard bindReviewOptIn(to: result.receipt.source, executor: request.reviewAgent) else {
+            reviewPlanFingerprint = nil
+            verificationState = .ready
+            statusMessage = "The planned source changed. Choose an executor and plan this change again."
+            return
+          }
           if let coverage = result.receipt.specCoverage {
             let known = Set(coverage.requirements.map(\.id))
             selectedRequirementIDs.formIntersection(known)
@@ -2978,6 +3026,7 @@ public final class WorkbenchModel {
 
   private func resetFixAttempt() {
     fixAttemptTask?.cancel()
+    fixAttemptAgent = "codex"
     fixAttemptConfirmed = false
     fixAttemptDiscardConfirmed = false
     fixAttemptReceipt = nil

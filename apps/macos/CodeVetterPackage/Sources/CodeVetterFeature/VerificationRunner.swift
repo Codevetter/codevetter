@@ -4,6 +4,7 @@ public struct VerificationRequest: Sendable {
   public let requestID: String
   public let repositoryPath: String
   public let change: String
+  public let expectedSource: VerificationSource?
   public let task: String
   public let reviewAgent: String
   public let specPaths: [String]
@@ -14,13 +15,15 @@ public struct VerificationRequest: Sendable {
     repositoryPath: String,
     change: String,
     task: String,
-    reviewAgent: String = "claude",
+    reviewAgent: String = "codex",
     specPaths: [String] = [],
-    selectedRequirementIDs: [String] = []
+    selectedRequirementIDs: [String] = [],
+    expectedSource: VerificationSource? = nil
   ) {
     self.requestID = requestID
     self.repositoryPath = repositoryPath
     self.change = change
+    self.expectedSource = expectedSource
     self.task = task
     self.reviewAgent = reviewAgent
     self.specPaths = specPaths
@@ -1787,6 +1790,8 @@ public struct VerificationSource: Codable, Sendable {
   public let headSha: String
   public let changedPaths: [String]
 
+  var resolvedRange: String { "\(baseSha)..\(headSha)" }
+
   enum CodingKeys: String, CodingKey {
     case kind, input
     case baseSha = "base_sha"
@@ -1863,6 +1868,9 @@ public final class CodeVetterProcessRunner: @unchecked Sendable {
       "--task", request.task,
       "--agent", request.reviewAgent,
     ]
+    if !preflight, let source = request.expectedSource {
+      arguments += ["--expect-source", source.resolvedRange]
+    }
     for path in request.specPaths {
       arguments += ["--spec", path]
     }
