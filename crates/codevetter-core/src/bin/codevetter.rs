@@ -1,3 +1,6 @@
+#[path = "codevetter/graph_pack.rs"]
+mod codevetter_graph_pack;
+
 #[path = "codevetter/learning.rs"]
 mod codevetter_learning;
 
@@ -125,6 +128,7 @@ Usage:
   codevetter memories [--source <opaque-id> [--diff]] [--json]
   codevetter onboarding [--complete --default-adapter <codex|claude-code>] [--json]
   codevetter mcp --repo <path> [--index-history] [--index-graph] [--enable | --disable | --clear-audit] [--json]
+  codevetter graph-pack --help      Export and open a compact structural navigation file
   codevetter retention (--max-age-days <n> | --max-archive-mib <n>) [--json]
   codevetter retention (--apply <plan-id> | --checkpoint [--vacuum]) [--json]
   codevetter rubrics [--select <id> | --id <id> --name <name> --focus <text> --check <text>...] [--json]
@@ -548,6 +552,7 @@ enum CliCommand {
     Qa(QaArguments),
     Mcp(McpArguments),
     Retention(RetentionArguments),
+    GraphPack(codevetter_graph_pack::Command),
     Rubrics(RubricsArguments),
     Xray(XrayArguments),
     FixPacket(FixPacketArguments),
@@ -659,6 +664,7 @@ async fn run() -> Result<i32, String> {
         CliCommand::Qa(arguments) => run_qa(arguments),
         CliCommand::Mcp(arguments) => run_mcp(arguments).await,
         CliCommand::Retention(arguments) => run_retention(arguments),
+        CliCommand::GraphPack(command) => codevetter_graph_pack::run(command),
         CliCommand::Rubrics(arguments) => run_rubrics(arguments),
         CliCommand::Xray(arguments) => run_xray(arguments),
         CliCommand::FixPacket(arguments) => run_fix_packet(arguments),
@@ -2341,6 +2347,7 @@ fn parse_arguments(
         "qa" => return parse_qa(arguments, cwd),
         "mcp" => return parse_mcp(arguments),
         "retention" => return parse_retention(arguments),
+        "graph-pack" => return codevetter_graph_pack::parse(arguments).map(CliCommand::GraphPack),
         "rubrics" => return parse_rubrics(arguments),
         "fix" => return parse_fix(arguments),
         "fix-packet" => return parse_fix_packet(arguments),

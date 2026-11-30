@@ -1,5 +1,6 @@
 pub mod analysis;
 pub mod api;
+pub mod compact;
 mod contracts;
 pub mod extract;
 pub mod interchange;
