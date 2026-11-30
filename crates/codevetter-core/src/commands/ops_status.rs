@@ -91,7 +91,7 @@ pub fn inspect_ops_status(
     });
     Ok(OpsStatusReceipt {
         schema_version: OPS_STATUS_SCHEMA_VERSION.to_string(),
-        generated_at: chrono::Utc::now().to_rfc3339(),
+        generated_at: crate::timeutil::now_rfc3339(),
         database_available: connection.is_some(),
         window_days,
         billing,

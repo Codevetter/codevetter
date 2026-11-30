@@ -73,7 +73,7 @@ pub fn list_run_history(
 
     Ok(RunHistoryReceipt {
         schema_version: "codevetter.run-history/v1".into(),
-        generated_at: chrono::Utc::now().to_rfc3339(),
+        generated_at: crate::timeutil::now_rfc3339(),
         repo_path: repo_path.map(ToOwned::to_owned),
         limit,
         returned: runs.len(),

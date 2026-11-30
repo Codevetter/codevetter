@@ -209,7 +209,7 @@ fn archaeology_local_scale_and_endurance_qualification() {
     let report = json!({
         "schema_version": 1,
         "contract_id": "codevetter.business-rule-archaeology.local-qualification.v1",
-        "captured_at": chrono::Utc::now().to_rfc3339(),
+        "captured_at": crate::timeutil::now_rfc3339(),
         "machine": machine(),
         "command": "CODEVETTER_ARCHAEOLOGY_SCALES=16,64,256 CODEVETTER_ARCHAEOLOGY_REPORT=../tests/fixtures/business-rule-archaeology/qualification-local-2026-07-17.json cargo test --release archaeology_local_scale_and_endurance_qualification -- --ignored --nocapture",
         "scale_gates": scale_gates,
@@ -628,7 +628,7 @@ fn archaeology_external_repository_qualification() {
     let report = json!({
         "schema_version": 1,
         "contract_id": "codevetter.business-rule-archaeology.external-repository-qualification.v1",
-        "captured_at": chrono::Utc::now().to_rfc3339(),
+        "captured_at": crate::timeutil::now_rfc3339(),
         "machine": machine(),
         "command": "CODEVETTER_ARCHAEOLOGY_EXTERNAL_REPO=<canonical-local-git-path> CODEVETTER_ARCHAEOLOGY_EXTERNAL_REPORT=<explicit-report-path> cargo test --release archaeology_external_repository_qualification -- --ignored --nocapture",
         "source": {
@@ -768,7 +768,7 @@ fn archaeology_concurrent_endurance_qualification() {
                     &fixture.connection,
                     refresh.job_id.as_deref().expect("cancel job"),
                 );
-                let now = chrono::Utc::now().to_rfc3339();
+                let now = crate::timeutil::now_rfc3339();
                 request_cancel(&fixture.connection, &lease.job_id, &lease.owner_id, &now)
                     .expect("request cancel");
                 acknowledge_cancel(&fixture.connection, &lease.job_id, &lease.owner_id, &now)
@@ -811,7 +811,7 @@ fn archaeology_concurrent_endurance_qualification() {
                     &repository_id,
                     "archaeology-owner:concurrent-recovery",
                     "2021-01-01T00:00:00Z",
-                    &chrono::Utc::now().to_rfc3339(),
+                    &crate::timeutil::now_rfc3339(),
                 )
                 .expect("recover stale owner");
                 continue_refresh_to_ready(&mut fixture.connection, &job_id);
@@ -896,7 +896,7 @@ fn archaeology_concurrent_endurance_qualification() {
     let report = json!({
         "schema_version": 1,
         "contract_id": "codevetter.business-rule-archaeology.concurrent-endurance.v1",
-        "captured_at": chrono::Utc::now().to_rfc3339(),
+        "captured_at": crate::timeutil::now_rfc3339(),
         "machine": machine(),
         "command": "CODEVETTER_ARCHAEOLOGY_ENDURANCE_SECONDS=30 CODEVETTER_ARCHAEOLOGY_ENDURANCE_REPORT=../tests/fixtures/business-rule-archaeology/concurrent-endurance-local-2026-07-17.json cargo test --release archaeology_concurrent_endurance_qualification -- --ignored --nocapture",
         "workload": {
@@ -2259,14 +2259,14 @@ fn run_endurance_gate(files: usize) -> Value {
         &fixture.connection,
         &cancel_job,
         &cancel_owner,
-        &chrono::Utc::now().to_rfc3339(),
+        &crate::timeutil::now_rfc3339(),
     )
     .expect("request cancel");
     acknowledge_cancel(
         &fixture.connection,
         &cancel_job,
         &cancel_owner,
-        &chrono::Utc::now().to_rfc3339(),
+        &crate::timeutil::now_rfc3339(),
     )
     .expect("acknowledge cancel");
     let cancellation_ms = cancel_started.elapsed().as_secs_f64() * 1000.0;
@@ -2289,7 +2289,7 @@ fn run_endurance_gate(files: usize) -> Value {
         &repository_id,
         "archaeology-owner:recovered",
         "2021-01-01T00:00:00Z",
-        &chrono::Utc::now().to_rfc3339(),
+        &crate::timeutil::now_rfc3339(),
     )
     .expect("recover stale owner");
     continue_refresh(
@@ -2453,7 +2453,7 @@ fn run_endurance_gate(files: usize) -> Value {
             owner_id: &global_job.1,
             mode: ArchaeologyCleanupMode::DryRun,
             retain_superseded: 1,
-            now: &chrono::Utc::now().to_rfc3339(),
+            now: &crate::timeutil::now_rfc3339(),
         },
     )
     .expect("cleanup preview");
@@ -2465,7 +2465,7 @@ fn run_endurance_gate(files: usize) -> Value {
             owner_id: &global_job.1,
             mode: ArchaeologyCleanupMode::Apply,
             retain_superseded: 1,
-            now: &chrono::Utc::now().to_rfc3339(),
+            now: &crate::timeutil::now_rfc3339(),
         },
     )
     .expect("cleanup apply");
@@ -2954,7 +2954,7 @@ fn cleanup_lease(
     retain_superseded: usize,
     repeatable: &mut bool,
 ) -> u64 {
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     let preview = cleanup_generations(
         connection,
         ArchaeologyCleanup {

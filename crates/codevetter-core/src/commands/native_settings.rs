@@ -408,7 +408,7 @@ fn settings_receipt(
     }
     Ok(NativeSettingsReceipt {
         schema_version: NATIVE_SETTINGS_SCHEMA_VERSION.to_string(),
-        generated_at: chrono::Utc::now().to_rfc3339(),
+        generated_at: crate::timeutil::now_rfc3339(),
         database_available: connection.is_some(),
         saved_key,
         settings,
