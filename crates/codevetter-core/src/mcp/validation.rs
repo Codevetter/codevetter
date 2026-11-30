@@ -52,8 +52,8 @@ impl McpHistoryFilter {
     }
 }
 
-fn parse_filter_time(value: &str) -> Result<jiff::Timestamp, String> {
-    crate::timeutil::parse_rfc3339(value)
+fn parse_filter_time(value: &str) -> Result<crate::timeutil::Rfc3339Order, String> {
+    crate::timeutil::rfc3339_order(value)
         .map_err(|_| "History filter dates must be RFC 3339 timestamps".to_string())
 }
 

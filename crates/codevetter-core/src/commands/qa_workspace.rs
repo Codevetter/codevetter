@@ -415,12 +415,12 @@ fn post_fix_preparation(
     let Some(fix_completed_at) = fix_completed_at else {
         return Ok(None);
     };
-    let fix_time = crate::timeutil::parse_rfc3339(fix_completed_at)
+    let fix_time = crate::timeutil::rfc3339_order(fix_completed_at)
         .map_err(|_| "fix_completed_at must be an RFC3339 timestamp".to_string())?;
     let runs = queries::list_synthetic_qa_runs_for_repo(connection, repo_path, 50)
         .map_err(|e| e.to_string())?;
     let before = runs.iter().find(|run| {
-        crate::timeutil::parse_rfc3339(&run.created_at)
+        crate::timeutil::rfc3339_order(&run.created_at)
             .map(|time| time <= fix_time)
             .unwrap_or(false)
     });
@@ -429,7 +429,7 @@ fn post_fix_preparation(
     };
     let key = flow_key(before);
     let after = runs.iter().find(|run| {
-        crate::timeutil::parse_rfc3339(&run.created_at)
+        crate::timeutil::rfc3339_order(&run.created_at)
             .map(|time| time > fix_time)
             .unwrap_or(false)
             && flow_key(run) == key

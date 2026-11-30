@@ -148,7 +148,7 @@ pub(super) fn latest_resource_time<'a>(
         .into_iter()
         .flatten()
         .filter_map(|value| {
-            crate::timeutil::parse_rfc3339(value)
+            crate::timeutil::rfc3339_order(value)
                 .ok()
                 .map(|parsed| (parsed, value))
         })

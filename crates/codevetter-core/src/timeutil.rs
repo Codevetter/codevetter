@@ -23,66 +23,8 @@ pub fn format_rfc3339_utc(timestamp: Timestamp) -> String {
 }
 
 pub fn parse_rfc3339(value: &str) -> Result<Timestamp, String> {
-    // A Jiff timestamp also accepts forms such as date-only offsets,
-    // omitted seconds and timezone annotations. Receipts require second
-    // precision and a complete RFC 3339 offset.
-    let bytes = value.as_bytes();
-    let has_date_time = matches!(
-        bytes,
-        [
-            _,
-            _,
-            _,
-            _,
-            b'-',
-            _,
-            _,
-            b'-',
-            _,
-            _,
-            b'T' | b't' | b' ',
-            _,
-            _,
-            b':',
-            _,
-            _,
-            b':',
-            _,
-            _,
-            ..
-        ]
-    );
-    let tail = bytes.get(19..).unwrap_or_default();
-    let offset = if let [b'.', fraction @ ..] = tail {
-        let digits = fraction
-            .iter()
-            .take_while(|byte| byte.is_ascii_digit())
-            .count();
-        if digits == 0 {
-            return Err("RFC 3339 fractional seconds require digits".into());
-        }
-        &fraction[digits..]
-    } else {
-        tail
-    };
-    let has_offset = matches!(
-        offset,
-        [b'Z' | b'z']
-            | [
-                b'+' | b'-',
-                b'0'..=b'9',
-                b'0'..=b'9',
-                b':',
-                b'0'..=b'9',
-                b'0'..=b'9'
-            ]
-    );
-    if !has_date_time || !has_offset {
-        return Err("Expected an RFC 3339 timestamp with seconds and offset".into());
-    }
-    value
-        .parse::<Timestamp>()
-        .map_err(|error| error.to_string())
+    let parsed = rfc3339_order(value)?;
+    Timestamp::new(parsed.seconds, parsed.nanoseconds).map_err(|error| error.to_string())
 }
 
 pub fn normalize_rfc3339_utc(value: &str) -> Option<String> {
@@ -90,10 +32,80 @@ pub fn normalize_rfc3339_utc(value: &str) -> Option<String> {
     let mut utc = format_rfc3339_utc(timestamp);
     // Jiff maps a leap second to the preceding second. Keep the leap second
     // in MCP resource annotations whose wire representation already used it.
-    if value.as_bytes().get(17..19) == Some(b"60") {
+    if is_leap_second(value) {
         utc.replace_range(17..19, "60");
     }
     Some(utc)
+}
+
+fn is_leap_second(value: &str) -> bool {
+    value.as_bytes().get(17..19) == Some(b"60")
+}
+
+/// Chronological key that keeps a leap second between its neighboring seconds.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Rfc3339Order {
+    seconds: i64,
+    leap_second: bool,
+    nanoseconds: i32,
+}
+
+pub fn rfc3339_order(value: &str) -> Result<Rfc3339Order, String> {
+    // Parse the civil time separately from its offset. This retains the full
+    // four-digit RFC 3339 range in comparisons, including the upper year.
+    let bytes = value.as_bytes();
+    let has_date_time = bytes.len() >= 20
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && matches!(bytes[10], b'T' | b't' | b' ')
+        && bytes[13] == b':'
+        && bytes[16] == b':';
+    if !has_date_time {
+        return Err("Expected an RFC 3339 timestamp with seconds and offset".into());
+    }
+    let tail = &bytes[19..];
+    let (offset, civil_end) = if let [b'.', fraction @ ..] = tail {
+        let digits = fraction
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        if digits == 0 {
+            return Err("RFC 3339 fractional seconds require digits".into());
+        }
+        (&fraction[digits..], 20 + digits.min(9))
+    } else {
+        (tail, 19)
+    };
+    let offset_seconds = match offset {
+        [b'Z' | b'z'] => 0,
+        [sign @ (b'+' | b'-'), h1 @ b'0'..=b'9', h2 @ b'0'..=b'9', b':', m1 @ b'0'..=b'5', m2 @ b'0'..=b'9'] =>
+        {
+            let hours = (h1 - b'0') * 10 + (h2 - b'0');
+            if hours > 23 {
+                return Err("RFC 3339 offset hours must be between 00 and 23".into());
+            }
+            let minutes = (m1 - b'0') * 10 + (m2 - b'0');
+            let sign = if *sign == b'-' { -1 } else { 1 };
+            sign * (i64::from(hours) * 3600 + i64::from(minutes) * 60)
+        }
+        _ => return Err("Expected a complete RFC 3339 offset".into()),
+    };
+    let civil: jiff::civil::DateTime = value
+        .get(..civil_end)
+        .ok_or("Invalid RFC 3339 civil timestamp")?
+        .parse::<jiff::civil::DateTime>()
+        .map_err(|error| error.to_string())?;
+    let epoch = jiff::civil::date(1970, 1, 1);
+    let seconds = civil.date().duration_since(epoch).as_secs()
+        + i64::from(civil.hour()) * 3600
+        + i64::from(civil.minute()) * 60
+        + i64::from(civil.second())
+        - offset_seconds;
+    Ok(Rfc3339Order {
+        seconds,
+        leap_second: is_leap_second(value),
+        nanoseconds: civil.subsec_nanosecond(),
+    })
 }
 
 pub fn unix_seconds(timestamp: Timestamp) -> i64 {
@@ -152,6 +164,10 @@ mod tests {
                 "2026-06-29T03:00:00.123456789+00:00",
             ),
             ("2016-12-31T23:59:60Z", "2016-12-31T23:59:60+00:00"),
+            (
+                "2016-12-31T23:59:59.1234567899Z",
+                "2016-12-31T23:59:59.123456789+00:00",
+            ),
         ] {
             assert_eq!(normalize_rfc3339_utc(input).as_deref(), Some(expected));
         }
@@ -160,6 +176,7 @@ mod tests {
             "2026-06-29T03:00:00",
             "2026-06-29T03:00:00+00",
             "2026-06-29T03:00:00Z[UTC]",
+            "2026-06-29T03:00:00-24:00",
         ] {
             assert!(parse_rfc3339(invalid).is_err(), "{invalid}");
         }
@@ -176,6 +193,20 @@ mod tests {
             let zone = TimeZone::get(zone).unwrap();
             assert_eq!(day_start_utc(date.parse().unwrap(), &zone), expected);
         }
+    }
+
+    #[test]
+    fn orders_a_leap_second_between_regular_seconds_and_across_offsets() {
+        let before = rfc3339_order("2016-12-31T23:59:59.999Z").unwrap();
+        let leap = rfc3339_order("2017-01-01T05:29:60.250+05:30").unwrap();
+        let after = rfc3339_order("2017-01-01T00:00:00Z").unwrap();
+        assert!(before < leap && leap < after);
+        assert!(after < rfc3339_order("9999-12-31T23:59:59Z").unwrap());
+        assert_eq!(
+            rfc3339_order("2026-06-29T23:59:00+23:59").unwrap(),
+            rfc3339_order("2026-06-29T00:00:00Z").unwrap()
+        );
+        assert_eq!(rfc3339_order("2016-12-31T23:59:60.250Z").unwrap(), leap);
     }
 
     #[test]

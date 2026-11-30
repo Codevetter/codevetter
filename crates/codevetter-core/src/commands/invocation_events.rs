@@ -290,8 +290,8 @@ fn valid_id(id: &str) -> bool {
     uuid::Uuid::parse_str(id).is_ok_and(|parsed| parsed.to_string() == id)
 }
 
-fn timestamp(value: &str) -> Option<jiff::Timestamp> {
-    crate::timeutil::parse_rfc3339(value).ok()
+fn timestamp(value: &str) -> Option<crate::timeutil::Rfc3339Order> {
+    crate::timeutil::rfc3339_order(value).ok()
 }
 
 fn parse_metadata(value: &Value) -> Option<Metadata> {

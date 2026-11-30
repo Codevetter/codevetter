@@ -111,8 +111,8 @@ fn valid_hash(value: &str, min_length: usize, max_length: usize) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn timestamp(value: &str, field: &str) -> Result<jiff::Timestamp, String> {
-    crate::timeutil::parse_rfc3339(value)
+fn timestamp(value: &str, field: &str) -> Result<crate::timeutil::Rfc3339Order, String> {
+    crate::timeutil::rfc3339_order(value)
         .map_err(|_| format!("{field} must be an ISO-8601 timestamp"))
 }
 
