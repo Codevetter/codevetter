@@ -18,6 +18,7 @@ const MAX_NODES: usize = 500_000;
 const MAX_EDGES: usize = 1_000_000;
 const MAX_ANCHORS: usize = 2_000_000;
 const MAX_DICTIONARY_ENTRIES: usize = 1_000_000;
+const MAX_CANDIDATE_LIST_BYTES: usize = 64 * 1024;
 const MAX_EXPANDED_STRING_BYTES: usize = 192 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -132,6 +133,18 @@ impl<'a> Vocabulary<'a> {
         (origin.as_str() == value)
             .then_some(origin)
             .ok_or_else(|| invalid("unknown origin"))
+    }
+
+    fn candidates(&self, reader: &mut Reader<'_>) -> Result<Vec<String>> {
+        let Some(value) = self.optional(reader)? else {
+            return Ok(Vec::new());
+        };
+        if value.len() > MAX_CANDIDATE_LIST_BYTES {
+            return Err(invalid("candidate list exceeds the format limit"));
+        }
+        let candidates: Vec<String> = parse_json(value.as_bytes())?;
+        self.charge(value.len() + candidates.capacity() * size_of::<String>())?;
+        Ok(candidates)
     }
 }
 
@@ -309,7 +322,7 @@ fn unpack_nodes(
                 )
             }
         };
-        if !seen.insert(id.clone()) {
+        if !seen.insert(dict.copy(&id)?) {
             return Err(invalid("duplicate node identity"));
         }
         let path = dict.optional(&mut cols[2])?;
@@ -399,7 +412,7 @@ fn unpack_edges(
         let id = dict
             .optional(&mut cols[5])?
             .unwrap_or_else(|| canonical_edge_id(&kind, &from.id, &target.id));
-        if !seen.insert(id.clone()) {
+        if !seen.insert(dict.copy(&id)?) {
             return Err(invalid("duplicate edge identity"));
         }
         let (path, line) = source_location(from);
@@ -411,14 +424,7 @@ fn unpack_edges(
 
             trust: dict.trust(&mut cols[3])?,
             origin: dict.origin(&mut cols[4])?,
-            candidates: dict
-                .optional(&mut cols[6])?
-                .map(|value| {
-                    dict.charge(value.len())?;
-                    parse_json(value.as_bytes())
-                })
-                .transpose()?
-                .unwrap_or_default(),
+            candidates: dict.candidates(&mut cols[6])?,
             sources: read_anchors(dict, &mut anchors, path, line, remaining)?,
             evidence: String::new(),
         });
@@ -669,6 +675,8 @@ mod tests {
         corrupt[8] ^= 1;
         assert!(unpack(&corrupt).is_err());
         assert!(unpack(&packed[..40]).is_err());
+        assert!(unpack(&packed[..packed.len() - 1]).is_err());
+        assert!(unpack(&packed[..packed.len() - 4]).is_err());
         let mut trailing = packed;
         trailing.push(0);
         assert!(unpack(&trailing).is_err());

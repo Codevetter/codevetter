@@ -1,6 +1,6 @@
-use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
+use flate2::{write::ZlibEncoder, Compression, Decompress, FlushDecompress, Status};
 use sha2::{Digest, Sha256};
-use std::io::{Read, Write};
+use std::io::Write;
 
 pub const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_PAYLOAD_BYTES: usize = 64 * 1024 * 1024;
@@ -35,19 +35,35 @@ pub fn decode(file: &[u8]) -> Result<Vec<u8>> {
     let (digest, compressed) = fields
         .split_at_checked(32)
         .ok_or_else(|| invalid("missing digest"))?;
-    let mut decoder = ZlibDecoder::new(compressed);
-    let mut raw = Vec::new();
-    (&mut decoder)
-        .take(MAX_PAYLOAD_BYTES as u64 + 1)
-        .read_to_end(&mut raw)
-        .map_err(|error| invalid(&error.to_string()))?;
-    if raw.len() > MAX_PAYLOAD_BYTES
-        || decoder.total_in() != compressed.len() as u64
-        || &Sha256::digest(&raw)[..] != digest
-    {
+    let (raw, consumed) = inflate(compressed)?;
+    if consumed != compressed.len() || &Sha256::digest(&raw)[..] != digest {
         return Err(invalid("size or integrity check failed"));
     }
     Ok(raw)
+}
+
+fn inflate(compressed: &[u8]) -> Result<(Vec<u8>, usize)> {
+    let mut decoder = Decompress::new(true);
+    let mut raw = Vec::new();
+    let mut chunk = [0; 32 * 1024];
+    loop {
+        let consumed = decoder.total_in() as usize;
+        let status = decoder
+            .decompress(&compressed[consumed..], &mut chunk, FlushDecompress::None)
+            .map_err(|error| invalid(&error.to_string()))?;
+        let written = decoder.total_out() as usize - raw.len();
+        if decoder.total_out() as usize > MAX_PAYLOAD_BYTES {
+            return Err(invalid("uncompressed size exceeds the format limit"));
+        }
+        raw.extend_from_slice(&chunk[..written]);
+        let position = decoder.total_in() as usize;
+        if status == Status::StreamEnd {
+            return Ok((raw, position));
+        }
+        if consumed == position && written == 0 {
+            return Err(invalid("incomplete compressed stream"));
+        }
+    }
 }
 
 pub fn frame(out: &mut Vec<u8>, data: &[u8]) -> Result<()> {
