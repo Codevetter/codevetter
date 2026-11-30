@@ -290,6 +290,8 @@ async function buildCommand({
       scope.relative,
       `--reporter=${vitestReporter ?? (profileDirectory ? 'verbose' : 'json')}`,
     ];
+    const projectRoot = await nestedVitestRoot(root, dirname(scope.absolute));
+    if (projectRoot) runnerArguments.push(`--root=${projectRoot}`);
     if (exactPattern) {
       runnerArguments.push('--testNamePattern', `(?:^| )${escapeRegExp(name)}$`);
     }
@@ -402,6 +404,17 @@ function nodeTestCommand(root, scope, exactPattern) {
 
 function command(cwd, program, args, executableIdentity, publicArguments, workingDirectory = '.') {
   return { program, args, cwd, executableIdentity, publicArguments, workingDirectory };
+}
+
+async function nestedVitestRoot(root, directory) {
+  const config = /^(?:vite|vitest)\.config\.(?:[cm]?[jt]s)$/;
+  const hasConfig = async (candidate) =>
+    (await readdir(candidate)).some((file) => config.test(file));
+  if (await hasConfig(root)) return null;
+  for (let candidate = directory; candidate !== root; candidate = dirname(candidate)) {
+    if (await hasConfig(candidate)) return relative(root, candidate).split(sep).join('/');
+  }
+  return null;
 }
 
 async function localExecutable(root, startDirectory, relativePath) {

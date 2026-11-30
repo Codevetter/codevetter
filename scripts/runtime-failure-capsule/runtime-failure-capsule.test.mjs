@@ -138,6 +138,7 @@ for (const adapterCase of [
     assert.ok(capsule.relevant_changes.length > 0, JSON.stringify(capsule));
     assert.equal(capsule.relevant_changes[0].file, 'apps/web/source.js');
     if (adapterCase.adapter === 'vitest') {
+      assert.ok(execution.command.arguments.includes('--root=apps/web'));
       assert.deepEqual(execution.command.arguments.slice(-3), [
         '--testNamePattern',
         '(?:^| )nested failure$',
