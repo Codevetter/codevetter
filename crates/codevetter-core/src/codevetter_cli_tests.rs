@@ -1101,6 +1101,25 @@ fn retention_parser_separates_preview_apply_and_checkpoint_authority() {
     )
     .is_err());
     assert!(parse_arguments(["retention".into(), "--vacuum".into()], cwd).is_err());
+    assert!(parse_arguments(["retention", "--pack-graphs"].map(str::to_string), cwd).is_err());
+    assert!(parse_arguments(
+        [
+            "retention",
+            "--checkpoint",
+            "--graph-after",
+            "snapshot:fixture"
+        ]
+        .map(str::to_string),
+        cwd
+    )
+    .is_err());
+    assert!(matches!(
+        parse_arguments(
+            ["retention", "--checkpoint", "--pack-graphs", "--graph-after", "snapshot:fixture"].map(str::to_string),
+            cwd,
+        ).unwrap(),
+        CliCommand::Retention(RetentionArguments { operation: SessionRetentionOperation::Checkpoint, pack_graphs: true, graph_after: Some(cursor), .. }) if cursor == "snapshot:fixture"
+    ));
 }
 
 #[test]

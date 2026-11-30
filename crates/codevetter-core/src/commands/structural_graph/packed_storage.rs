@@ -15,16 +15,19 @@ use super::types::{
 const ENCODING: &str = "zlib-json-v1";
 const MAX_UNCOMPRESSED_BYTES: usize = 256 * 1024 * 1024;
 const CODEC_BUFFER_BYTES: usize = 64 * 1024;
+const ARCHIVE_BATCH_SIZE: u32 = 8;
 static ARCHIVE_WORKER: Semaphore = Semaphore::const_new(1);
 
 struct BoundedEncoder {
     encoder: ZlibEncoder<Vec<u8>>,
     bytes_written: usize,
+    capacity_exceeded: bool,
 }
 
 impl Write for BoundedEncoder {
     fn write(&mut self, input: &[u8]) -> std::io::Result<usize> {
         if input.len() > MAX_UNCOMPRESSED_BYTES - self.bytes_written {
+            self.capacity_exceeded = true;
             return Err(std::io::Error::other(
                 "structural graph archive exceeds its size limit",
             ));
@@ -83,6 +86,7 @@ pub(super) fn archive_superseded_snapshot(
 #[derive(PartialEq, Eq)]
 struct ArchiveCandidate {
     id: String,
+    repo_path: String,
     write_token: Option<Vec<u8>>,
 }
 
@@ -95,60 +99,172 @@ pub(super) struct PreparedArchive {
     diagnostic_count: i64,
 }
 
-fn superseded_snapshot(
+fn archive_candidates(
     connection: &Connection,
-    repo_path: &str,
-) -> Result<Option<ArchiveCandidate>, StructuralGraphError> {
-    connection
-        .query_row(
-            "SELECT s.id, writes.token FROM structural_graph_snapshots s
-             LEFT JOIN structural_graph_snapshot_writes writes ON writes.snapshot_id = s.id
-             WHERE s.repo_path = ?1 AND s.status = 'ready'
-               AND s.repo_path NOT LIKE 'history:%'
-               AND s.repo_path NOT LIKE '%::codevetter-history'
-               AND s.id != (
-                 SELECT latest.id FROM structural_graph_snapshots latest
-                 WHERE latest.repo_path = s.repo_path AND latest.status = 'ready'
-                 ORDER BY latest.created_at DESC, latest.id DESC LIMIT 1
-               )
-               AND NOT EXISTS (SELECT 1 FROM history_graph_checkpoints c WHERE c.snapshot_id = s.id)
-               AND NOT EXISTS (SELECT 1 FROM history_graph_snapshot_blobs b WHERE b.snapshot_id = s.id)
-             ORDER BY s.created_at DESC, s.id DESC LIMIT 1",
-            [repo_path],
-            |row| Ok(ArchiveCandidate { id: row.get(0)?, write_token: row.get(1)? }),
+    repo_path: Option<&str>,
+    snapshot_id: Option<&str>,
+    after: Option<(&str, &str)>,
+    limit: u32,
+) -> Result<Vec<ArchiveCandidate>, StructuralGraphError> {
+    let mut query = connection
+        .prepare(
+            "SELECT s.id, s.repo_path, writes.token FROM structural_graph_snapshots s
+         LEFT JOIN structural_graph_snapshot_writes writes ON writes.snapshot_id = s.id
+         WHERE (?1 IS NULL OR s.repo_path = ?1) AND (?2 IS NULL OR s.id = ?2)
+           AND (?3 IS NULL OR (s.created_at, s.id) > (?3, ?4))
+           AND s.status = 'ready'
+           AND s.repo_path NOT LIKE 'history:%'
+           AND s.repo_path NOT LIKE '%::codevetter-history'
+           AND EXISTS (
+             SELECT 1 FROM structural_graph_snapshots newer
+             WHERE newer.repo_path = s.repo_path AND newer.status = 'ready'
+               AND (newer.created_at, newer.id) > (s.created_at, s.id)
+           )
+           AND NOT EXISTS (SELECT 1 FROM history_graph_checkpoints c WHERE c.snapshot_id = s.id)
+           AND NOT EXISTS (SELECT 1 FROM history_graph_snapshot_blobs b WHERE b.snapshot_id = s.id)
+         ORDER BY s.created_at, s.id LIMIT ?5",
         )
-        .optional()
-        .map_err(storage_error("select superseded structural graph"))
+        .map_err(storage_error("prepare superseded structural graphs"))?;
+    let (after_created, after_id) = after.unzip();
+    let rows = query
+        .query_map(
+            params![repo_path, snapshot_id, after_created, after_id, limit],
+            |row| {
+                Ok(ArchiveCandidate {
+                    id: row.get(0)?,
+                    repo_path: row.get(1)?,
+                    write_token: row.get(2)?,
+                })
+            },
+        )
+        .map_err(storage_error("select superseded structural graphs"))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(storage_error("read superseded structural graphs"))
+}
+
+#[derive(Debug, Default, serde::Serialize, PartialEq, Eq)]
+pub struct StructuralGraphPacking {
+    pub archived: usize,
+    pub changed: usize,
+    pub too_large: usize,
+    pub packed_bytes: u64,
+    pub next_after: Option<String>,
+}
+
+/// Pack a bounded group of superseded graphs. Every write rechecks its
+/// source identity and history links in the same transaction as conversion.
+pub fn pack_superseded_snapshots(
+    connection: &Connection,
+    after: Option<&str>,
+) -> Result<StructuralGraphPacking, StructuralGraphError> {
+    let after_created = after
+        .map(|id| {
+            connection
+                .query_row(
+                    "SELECT created_at FROM structural_graph_snapshots WHERE id = ?1",
+                    [id],
+                    |row| row.get::<_, String>(0),
+                )
+                .map_err(storage_error("resolve graph packing continuation"))
+        })
+        .transpose()?;
+    let candidates = archive_candidates(
+        connection,
+        None,
+        None,
+        after_created.as_deref().zip(after),
+        ARCHIVE_BATCH_SIZE + 1,
+    )?;
+    let mut receipt = StructuralGraphPacking {
+        next_after: (candidates.len() > ARCHIVE_BATCH_SIZE as usize)
+            .then(|| candidates[ARCHIVE_BATCH_SIZE as usize - 1].id.clone()),
+        ..Default::default()
+    };
+    for candidate in candidates.into_iter().take(ARCHIVE_BATCH_SIZE as usize) {
+        match prepare_archive(connection, candidate)? {
+            ArchivePreparation::Ready(archive) => {
+                let repository = archive.candidate.repo_path.clone();
+                let bytes = archive.payload.len() as u64;
+                if commit_archive(connection, &repository, archive)? {
+                    receipt.archived += 1;
+                    receipt.packed_bytes += bytes;
+                } else {
+                    receipt.changed += 1;
+                }
+            }
+            ArchivePreparation::Changed => receipt.changed += 1,
+            ArchivePreparation::TooLarge => receipt.too_large += 1,
+        }
+    }
+    Ok(receipt)
+}
+
+enum ArchivePreparation {
+    Ready(PreparedArchive),
+    Changed,
+    TooLarge,
 }
 
 pub(super) fn prepare_superseded_archive(
     connection: &Connection,
     repo_path: &str,
 ) -> Result<Option<PreparedArchive>, StructuralGraphError> {
+    let Some(candidate) = archive_candidates(connection, Some(repo_path), None, None, 1)?.pop()
+    else {
+        return Ok(None);
+    };
+    match prepare_archive(connection, candidate)? {
+        ArchivePreparation::Ready(archive) => Ok(Some(archive)),
+        ArchivePreparation::Changed => Ok(None),
+        ArchivePreparation::TooLarge => Err(StructuralGraphError::Storage(
+            "Structural graph archive exceeds its size limit".into(),
+        )),
+    }
+}
+
+fn prepare_archive(
+    connection: &Connection,
+    candidate: ArchiveCandidate,
+) -> Result<ArchivePreparation, StructuralGraphError> {
     let transaction = connection
         .unchecked_transaction()
         .map_err(storage_error("read structural graph archive source"))?;
-    let Some(candidate) = superseded_snapshot(&transaction, repo_path)? else {
-        return Ok(None);
-    };
-    let snapshot = load_snapshot_by_id(&transaction, repo_path, &candidate.id)?
+    let current = archive_candidates(
+        &transaction,
+        Some(&candidate.repo_path),
+        Some(&candidate.id),
+        None,
+        1,
+    )?;
+    if current.first() != Some(&candidate) {
+        return Ok(ArchivePreparation::Changed);
+    }
+    let snapshot = load_snapshot_by_id(&transaction, &candidate.repo_path, &candidate.id)?
         .ok_or_else(|| StructuralGraphError::Storage("Superseded graph disappeared".into()))?;
     transaction.commit().map_err(storage_error(
         "finish reading structural graph archive source",
     ))?;
-    encode_archive(candidate, &snapshot).map(Some)
+    encode_archive(candidate, &snapshot)
 }
 
 pub(super) fn commit_archive(
     connection: &Connection,
     repo_path: &str,
     archive: PreparedArchive,
-) -> Result<(), StructuralGraphError> {
+) -> Result<bool, StructuralGraphError> {
     // The write transaction starts after compression, so unrelated WAL writes
     // during preparation never require an upgrade of an obsolete read snapshot.
     let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)
         .map_err(storage_error("start structural graph archive write"))?;
-    if superseded_snapshot(&transaction, repo_path)?.as_ref() == Some(&archive.candidate) {
+    let current = archive_candidates(
+        &transaction,
+        Some(repo_path),
+        Some(&archive.candidate.id),
+        None,
+        1,
+    )?;
+    let eligible = current.first() == Some(&archive.candidate);
+    if eligible {
         let id = &archive.candidate.id;
         transaction
             .execute(
@@ -169,36 +285,49 @@ pub(super) fn commit_archive(
     }
     transaction
         .commit()
-        .map_err(storage_error("commit structural graph archive"))
+        .map_err(storage_error("commit structural graph archive"))?;
+    Ok(eligible)
 }
 
 fn encode_archive(
     candidate: ArchiveCandidate,
     snapshot: &StructuralGraphSnapshot,
-) -> Result<PreparedArchive, StructuralGraphError> {
+) -> Result<ArchivePreparation, StructuralGraphError> {
     let mut writer = BufWriter::with_capacity(
         CODEC_BUFFER_BYTES,
         BoundedEncoder {
             encoder: ZlibEncoder::new(Vec::new(), Compression::new(4)),
             bytes_written: 0,
+            capacity_exceeded: false,
         },
     );
-    serde_json::to_writer(&mut writer, snapshot).map_err(|error| archive_error("encode", error))?;
-    let writer = writer
-        .into_inner()
-        .map_err(|error| archive_error("flush", error.into_error()))?;
+    let encoded = serde_json::to_writer(&mut writer, snapshot);
+    if writer.get_ref().capacity_exceeded {
+        return Ok(ArchivePreparation::TooLarge);
+    }
+    encoded.map_err(|error| archive_error("encode", error))?;
+    let writer = match writer.into_inner() {
+        Ok(writer) => writer,
+        Err(error) => {
+            let detail = archive_error("flush", &error);
+            if error.into_inner().get_ref().capacity_exceeded {
+                return Ok(ArchivePreparation::TooLarge);
+            }
+            return Err(detail);
+        }
+    };
     let payload = writer
         .encoder
         .finish()
         .map_err(|error| archive_error("compress", error))?;
-    Ok(PreparedArchive {
+    Ok(ArchivePreparation::Ready(PreparedArchive {
         candidate,
         payload,
         uncompressed_bytes: writer.bytes_written as i64,
         node_count: snapshot.nodes.len() as i64,
         edge_count: snapshot.edges.len() as i64,
         diagnostic_count: snapshot.diagnostics.len() as i64,
-    })
+    }))
 }
 
 pub(super) fn load_if_archived(

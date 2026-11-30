@@ -1860,6 +1860,91 @@ mod tests {
     }
 
     #[test]
+    fn graph_packing_continues_across_repositories_without_packing_current_or_history() {
+        let connection = Connection::open_in_memory().expect("fixture database");
+        connection.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+        crate::db::schema::run_migrations(&connection).unwrap();
+        let engine = serde_json::to_string(&StructuralGraphEngineInfo {
+            id: "fixture".into(),
+            version: "1".into(),
+            bundled: true,
+            syntax_aware: true,
+            supported_languages: vec![],
+        })
+        .unwrap();
+        let coverage = serde_json::to_string(&StructuralGraphCoverage::default()).unwrap();
+        let insert_graph = |id: &str, repo: &str, created: &str| {
+            connection.execute(
+                "INSERT INTO structural_graph_snapshots
+                   (id,repo_path,schema_version,engine_id,engine_version,engine_json,coverage_json,created_at)
+                 VALUES(?1,?2,?3,'fixture','1',?4,?5,?6)",
+                params![id, repo, STRUCTURAL_GRAPH_SCHEMA_VERSION, engine, coverage, created],
+            ).unwrap();
+        };
+        for revision in 0..10 {
+            insert_graph(&format!("a:{revision:02}"), "/repo-a", "2026-01-01");
+        }
+        insert_graph("a:extra", "/repo-a", "2025-12-31");
+        insert_graph("b:old", "/repo-b", "2026-01-01");
+        insert_graph("b:current", "/repo-b", "2026-01-02");
+        insert_graph("c:single", "/repo-c", "2026-01-01");
+        insert_graph("h:old", "history:/repo-a", "2026-01-01");
+        insert_graph("h:current", "history:/repo-a", "2026-01-02");
+        insert_graph("h2:old", "/repo-a::codevetter-history", "2026-01-01");
+        insert_graph("h2:current", "/repo-a::codevetter-history", "2026-01-02");
+        connection.execute_batch(
+            "INSERT INTO history_graph_repositories
+               (repo_path,repository_fingerprint,created_at,updated_at)
+             VALUES('/repo-a','fixture','2026-01-01','2026-01-01');
+             INSERT INTO history_graph_revisions
+               (repo_path,sha,ordinal,committed_at,author_name,subject)
+             VALUES('/repo-a','revision',1,'2026-01-01','Fixture','Fixture');
+             INSERT INTO history_graph_checkpoints
+               (repo_path,revision_sha,snapshot_id,engine_id,engine_version,schema_version,created_at)
+             VALUES('/repo-a','revision','a:00','fixture','1',3,'2026-01-01');
+             INSERT INTO history_graph_snapshot_blobs
+               (snapshot_id,repo_path,revision_sha,encoding,payload,uncompressed_bytes,created_at)
+             VALUES('a:01','/repo-a','revision','fixture',x'00',1,'2026-01-01');",
+        ).unwrap();
+
+        let first = super::super::pack_superseded_snapshots(&connection, None).unwrap();
+        assert_eq!(first.archived, 8);
+        assert_eq!(first.next_after.as_deref(), Some("a:08"));
+        let second =
+            super::super::pack_superseded_snapshots(&connection, first.next_after.as_deref())
+                .unwrap();
+        assert_eq!(second.archived, 1);
+        assert_eq!(second.next_after, None);
+        let indexed = connection
+            .prepare("SELECT id FROM structural_graph_snapshots WHERE status = 'ready' ORDER BY id")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            indexed,
+            [
+                "a:00",
+                "a:01",
+                "a:09",
+                "b:current",
+                "c:single",
+                "h2:current",
+                "h2:old",
+                "h:current",
+                "h:old"
+            ]
+        );
+        assert_eq!(
+            list_snapshot_summaries(&connection, "/repo-b", 10)
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    #[test]
     fn present_state_retention_batches_globally_and_preserves_history() {
         let connection = Connection::open_in_memory().expect("memory db");
         crate::db::schema::run_migrations(&connection).expect("migrations");
