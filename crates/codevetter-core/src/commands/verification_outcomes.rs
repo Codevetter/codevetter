@@ -198,7 +198,7 @@ pub fn record_outcome(
     let record = OutcomeRecord {
         source: stored.source,
         observation,
-        recorded_at: chrono::Utc::now().to_rfc3339(),
+        recorded_at: crate::timeutil::now_rfc3339(),
     };
     let json = serde_json::to_string(&record).map_err(|error| error.to_string())?;
     transaction.execute(

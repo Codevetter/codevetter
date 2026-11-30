@@ -384,7 +384,7 @@ pub(super) fn ensure_history_revision(
         return Ok(());
     }
     let head = git_text(root, &["rev-parse", "HEAD"])?;
-    let now = Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     connection
         .execute(
             "INSERT INTO history_graph_repositories (

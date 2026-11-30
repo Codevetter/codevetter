@@ -384,9 +384,9 @@ fn maybe_prepend_talk_context(
 ) -> String {
     if let Ok(Some(t)) = queries::get_latest_talk_for_project(conn, project_path) {
         // Check staleness
-        if let Ok(created) = chrono::DateTime::parse_from_rfc3339(&t.created_at) {
-            let age = chrono::Utc::now().signed_duration_since(created);
-            if age.num_seconds() <= talk::STALENESS_SECS {
+        if let Ok(created) = crate::timeutil::parse_rfc3339(&t.created_at) {
+            let age = jiff::Timestamp::now().duration_since(created);
+            if age.as_secs() <= talk::STALENESS_SECS {
                 let context = talk::render_talk_for_prompt(&t);
                 return format!("{context}\n\n{prompt}");
             }
@@ -2500,7 +2500,7 @@ pub(super) async fn run_cli_review_core_at(
             let repo_path = repo_path.clone();
             let review_path = review_path.to_string();
             join_set.spawn(async move {
-                let started_at = chrono::Utc::now().to_rfc3339();
+                let started_at = crate::timeutil::now_rfc3339();
                 let outcome =
                     run_agent_json(cli_path, &cli_cmd, review_path, job.prompt, &repo_path)
                         .await
@@ -3048,13 +3048,13 @@ pub(super) async fn run_cli_review_core_at(
             review_action: None,
             summary_markdown: Some(summary_markdown.clone()),
             error_message: None,
-            completed_at: Some(chrono::Utc::now().to_rfc3339()),
+            completed_at: Some(crate::timeutil::now_rfc3339()),
         },
     )
     .map_err(|e| e.to_string())?;
 
     review_manifest.review_id = Some(review_id.clone());
-    review_manifest.completed_at = Some(chrono::Utc::now().to_rfc3339());
+    review_manifest.completed_at = Some(crate::timeutil::now_rfc3339());
     crate::commands::deterministic_review::persist_manifest(
         &conn,
         &review_manifest,

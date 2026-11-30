@@ -30,7 +30,7 @@ test('relocated package boots its MCP server and has byte-identical allowlisted 
   const built = buildAgentPlugin({ output: join(root, 'market') });
   assert.equal(
     built.receipt.file_count,
-    runtimeFiles.length + 6 + Object.keys(pluginAssets).length
+    runtimeFiles.length + 7 + Object.keys(pluginAssets).length
   );
   for (const entry of built.receipt.files) {
     const bytes = readFileSync(join(built.plugin, entry.path));
@@ -63,25 +63,28 @@ test('relocated package boots its MCP server and has byte-identical allowlisted 
       params: { name: 'list_invocations', arguments: {} },
     },
   ];
-  const result = spawnSync(
-    launch.command,
-    [
-      ...launch.args.map((arg) => arg.replace(/\$\{CLAUDE_PLUGIN_ROOT\}/g, built.plugin)),
-      '--ledger-dir',
-      join(root, 'ledger'),
-    ],
-    {
-      cwd: tmpdir(),
-      input: `${requests.map((r) => JSON.stringify(r)).join('\n')}\n`,
-      encoding: 'utf8',
-      timeout: 5000,
-    }
-  );
-  assert.equal(result.status, 0, result.stderr);
-  const responses = result.stdout.trim().split('\n').map(JSON.parse);
-  assert.equal(responses.length, 3);
-  assert.equal(responses[1].result.tools.length, 5);
-  assert.equal(JSON.parse(responses[2].result.content[0].text).total, 0);
+  const portable = JSON.parse(readFileSync(join(built.plugin, 'mcp.json'))).mcpServers.codevetter;
+  for (const [server, cwd, env] of [
+    [launch, built.plugin, {}],
+    [portable, tmpdir(), { PLUGIN_ROOT: built.plugin }],
+  ]) {
+    const result = spawnSync(
+      server.command,
+      [...server.args, '--ledger-dir', join(root, 'ledger')],
+      {
+        cwd,
+        env: { ...process.env, ...env },
+        input: `${requests.map((request) => JSON.stringify(request)).join('\n')}\n`,
+        encoding: 'utf8',
+        timeout: 5000,
+      }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const responses = result.stdout.trim().split('\n').map(JSON.parse);
+    assert.equal(responses.length, 3);
+    assert.equal(responses[1].result.tools.length, 5);
+    assert.equal(JSON.parse(responses[2].result.content[0].text).total, 0);
+  }
   assert.equal(
     built.receipt.files.some((r) => /test_|node_modules|artifacts|__pycache__/.test(r.path)),
     false

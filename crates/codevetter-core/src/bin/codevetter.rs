@@ -1803,7 +1803,7 @@ fn run_unpack(arguments: UnpackArguments) -> Result<i32, String> {
         .unwrap_or_default();
     let receipt = UnpackHistoryReceipt {
         schema_version: "codevetter.unpack-history/v1",
-        generated_at: chrono::Utc::now().to_rfc3339(),
+        generated_at: codevetter_core::timeutil::now_rfc3339(),
         database_available: connection.is_some(),
         repo_path: arguments.repo_path,
         limit: arguments.limit,

@@ -1,5 +1,4 @@
 use crate::DbState;
-use chrono::{Duration, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -124,7 +123,7 @@ pub async fn set_session_retention_pin(
              ON CONFLICT(session_id) DO UPDATE SET
                  reason = excluded.reason,
                  pinned_at = excluded.pinned_at",
-            params![session_id, reason, Utc::now().to_rfc3339()],
+            params![session_id, reason, crate::timeutil::now_rfc3339()],
         )
         .map_err(|error| error.to_string())?;
     } else {
@@ -186,7 +185,7 @@ pub fn compact_session_archive_with_connection(
             false
         });
     }
-    let created_at = Utc::now().to_rfc3339();
+    let created_at = crate::timeutil::now_rfc3339();
     let event_id = format!("retention-event:{}", Uuid::new_v4());
     let latest_run_id: Option<String> = conn
         .query_row(
@@ -259,7 +258,7 @@ pub fn run_session_retention_operation(
     };
     Ok(SessionRetentionReceipt {
         schema_version: SESSION_RETENTION_SCHEMA_VERSION.to_string(),
-        generated_at: Utc::now().to_rfc3339(),
+        generated_at: crate::timeutil::now_rfc3339(),
         operation,
         plan,
         result,
@@ -292,9 +291,11 @@ fn build_plan(
     let protected_reasons = protected_session_reasons(conn)?;
     let archive_rows = stats.iter().map(|stat| stat.rows).sum::<i64>();
     let archive_bytes = stats.iter().map(|stat| stat.estimated_bytes).sum::<i64>();
-    let cutoff = policy
-        .max_age_days
-        .map(|days| (Utc::now() - Duration::days(days)).to_rfc3339());
+    let cutoff = policy.max_age_days.map(|days| {
+        crate::timeutil::format_rfc3339_utc(
+            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24 * days),
+        )
+    });
 
     let mut candidate_ids = BTreeSet::new();
     let mut candidate_reasons = BTreeMap::<String, BTreeSet<String>>::new();
@@ -400,7 +401,7 @@ fn build_plan(
         protected,
         projected_rows: archive_rows.saturating_sub(candidate_rows),
         projected_bytes: archive_bytes.saturating_sub(candidate_bytes),
-        created_at: Utc::now().to_rfc3339(),
+        created_at: crate::timeutil::now_rfc3339(),
     })
 }
 
@@ -451,7 +452,7 @@ fn apply_plan(conn: &mut Connection, plan_id: &str) -> Result<Value, String> {
         serde_json::from_str(&plan_json).map_err(|error| error.to_string())?;
     let current_plan = build_plan(conn, policy)?;
     if current_plan.plan_identity != stored_plan.plan_identity {
-        let now = Utc::now().to_rfc3339();
+        let now = crate::timeutil::now_rfc3339();
         let event_id = format!("retention-event:{}", Uuid::new_v4());
         let detail = json!({
             "reason": "archive or protected-reference set changed",
@@ -478,7 +479,7 @@ fn apply_plan(conn: &mut Connection, plan_id: &str) -> Result<Value, String> {
         return Err("Retention plan is stale; preview cleanup again".to_string());
     }
 
-    let now = Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     let transaction = conn.transaction().map_err(|error| error.to_string())?;
     let mut removed_rows = 0i64;
     for candidate in &stored_plan.candidates {

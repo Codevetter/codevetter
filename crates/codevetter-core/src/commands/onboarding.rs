@@ -127,7 +127,7 @@ fn onboarding_receipt(
     }
     Ok(OnboardingReceipt {
         schema_version: ONBOARDING_SCHEMA_VERSION.to_string(),
-        generated_at: chrono::Utc::now().to_rfc3339(),
+        generated_at: crate::timeutil::now_rfc3339(),
         operation,
         completed,
         completion_source: "shared_tauri_native_preference".to_string(),

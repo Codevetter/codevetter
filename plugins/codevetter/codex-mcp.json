@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "codevetter": {
+      "command": "python3",
+      "args": ["scripts/agent-plugin/mcp.py"]
+    }
+  }
+}

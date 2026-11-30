@@ -249,7 +249,7 @@ impl StructuralGraphEngine for BundledTreeSitterEngine {
             id: snapshot_id,
             repo_path,
             repo_head: input.repo_head.clone(),
-            created_at: Utc::now().to_rfc3339(),
+            created_at: crate::timeutil::now_rfc3339(),
             engine: self.info(),
             cursor: Some(cursor),
             ignore_fingerprint: Some(current_ignore_fingerprint()),

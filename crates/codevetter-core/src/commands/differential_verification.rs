@@ -257,7 +257,7 @@ pub(crate) fn persist_validated_run(
     let repo_path = validate_repo_path(repo_path)?;
     let summary_json = validate_summary(summary)?;
     let id = uuid::Uuid::new_v4().to_string();
-    let created_at = chrono::Utc::now().to_rfc3339();
+    let created_at = crate::timeutil::now_rfc3339();
     db::with_busy_retry(
         || {
             conn.execute(

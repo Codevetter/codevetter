@@ -55,18 +55,17 @@ pub async fn check_account_usage(
         _ => "claude-code",
     };
 
-    use chrono::{Datelike, Duration};
     // Local-calendar day/week boundaries converted to UTC instants — matches
     // the attribution used by the rest of the dashboard (get_token_usage_stats).
-    let today = chrono::Local::now().date_naive();
-    let monday = today - Duration::days(today.weekday().num_days_from_monday() as i64);
+    let today = crate::timeutil::local_date();
+    let monday = today - jiff::Span::new().days(today.weekday().to_monday_zero_offset() as i64);
     let week_start_str = crate::timeutil::local_day_start_utc(monday);
 
-    let last_monday = monday - Duration::days(7);
+    let last_monday = monday - jiff::Span::new().days(7);
     let last_week_start = crate::timeutil::local_day_start_utc(last_monday);
 
     // Day of week: 1=Mon .. 7=Sun
-    let day_of_week = today.weekday().num_days_from_monday() + 1; // 1-indexed
+    let day_of_week = today.weekday().to_monday_zero_offset() + 1; // 1-indexed
 
     // ── This week cost + tokens ─────────────────────────────────────────
     let (week_cost, week_input, week_output, week_cache_read, week_cache_creation, week_sessions): (
@@ -112,7 +111,7 @@ pub async fn check_account_usage(
         .unwrap_or(0.0);
 
     // ── 4-week average (more stable baseline) ───────────────────────────
-    let four_weeks_ago = monday - Duration::days(28);
+    let four_weeks_ago = monday - jiff::Span::new().days(28);
     let four_week_start = crate::timeutil::local_day_start_utc(four_weeks_ago);
     let four_week_total: f64 = conn
         .query_row(
@@ -523,7 +522,7 @@ pub async fn detect_provider_accounts(db: State<'_, DbState>) -> Result<Value, S
                     || existing_acc.api_key.as_deref() != det.org_id.as_deref()
                     || existing_acc.name != det.name
                 {
-                    let now = chrono::Utc::now().to_rfc3339();
+                    let now = crate::timeutil::now_rfc3339();
                     let weekly = existing_acc
                         .weekly_limit
                         .or_else(|| default_weekly_limit(&det.provider, det.plan.as_deref()));
@@ -541,7 +540,7 @@ pub async fn detect_provider_accounts(db: State<'_, DbState>) -> Result<Value, S
                     let _ = queries::update_provider_account(&conn, &updated);
                 }
             } else {
-                let now = chrono::Utc::now().to_rfc3339();
+                let now = crate::timeutil::now_rfc3339();
                 let weekly = default_weekly_limit(&det.provider, det.plan.as_deref());
                 let account = ProviderAccountRow {
                     id: uuid::Uuid::new_v4().to_string(),
@@ -1302,7 +1301,7 @@ async fn refresh_anthropic_token(service: String) -> Result<String, String> {
         .get("expires_in")
         .and_then(|v| v.as_i64())
         .unwrap_or(3600);
-    let new_expires_at = chrono::Utc::now().timestamp_millis() + expires_in * 1000;
+    let new_expires_at = jiff::Timestamp::now().as_millisecond() + expires_in * 1000;
 
     let access_for_store = new_access.clone();
     tokio::task::spawn_blocking(move || {
@@ -1424,24 +1423,13 @@ fn persist_gemini_today_usage(
         return Ok(());
     };
 
-    let today = chrono::Local::now().date_naive();
-    let Some(start_naive) = today.and_hms_opt(0, 0, 0) else {
+    let today = crate::timeutil::local_date();
+    let zone = jiff::tz::TimeZone::system();
+    let Some(window_start) = crate::timeutil::unambiguous_day_start_rfc3339(today, &zone) else {
         return Ok(());
     };
-    let Some(end_naive) = (today + chrono::Duration::days(1)).and_hms_opt(0, 0, 0) else {
-        return Ok(());
-    };
-    let Some(window_start) = start_naive
-        .and_local_timezone(chrono::Local)
-        .single()
-        .map(|dt| dt.to_rfc3339())
-    else {
-        return Ok(());
-    };
-    let Some(window_end) = end_naive
-        .and_local_timezone(chrono::Local)
-        .single()
-        .map(|dt| dt.to_rfc3339())
+    let Some(window_end) =
+        crate::timeutil::unambiguous_day_start_rfc3339(today + jiff::Span::new().days(1), &zone)
     else {
         return Ok(());
     };
@@ -1484,13 +1472,13 @@ fn persist_cursor_cycle_usage(
     let (Some(start_ms), Some(end_ms)) = (cycle_start_ms, cycle_end_ms) else {
         return Ok(());
     };
-    let Some(window_start) =
-        chrono::DateTime::from_timestamp_millis(start_ms).map(|dt| dt.to_rfc3339())
+    let Ok(window_start) =
+        jiff::Timestamp::from_millisecond(start_ms).map(crate::timeutil::format_rfc3339_utc)
     else {
         return Ok(());
     };
-    let Some(window_end) =
-        chrono::DateTime::from_timestamp_millis(end_ms).map(|dt| dt.to_rfc3339())
+    let Ok(window_end) =
+        jiff::Timestamp::from_millisecond(end_ms).map(crate::timeutil::format_rfc3339_utc)
     else {
         return Ok(());
     };
@@ -1546,7 +1534,7 @@ fn upsert_usage_ledger_row(
     input: UsageLedgerInput<'_>,
 ) -> Result<(), rusqlite::Error> {
     let id = uuid::Uuid::new_v4().to_string();
-    let observed_at = chrono::Utc::now().to_rfc3339();
+    let observed_at = crate::timeutil::now_rfc3339();
     conn.execute(
         "INSERT INTO provider_usage_ledger (
             id, provider, source, source_detail, window_start, window_end,
@@ -1600,7 +1588,7 @@ async fn check_live_usage_anthropic(credential_key: Option<String>) -> Result<Va
     // copy in memory and doesn't always write the fresh one back, so the stored
     // token is usually stale. Refresh it ourselves (and persist the rotated
     // pair) before calling, then retry once if the API still rejects it.
-    let now_ms = chrono::Utc::now().timestamp_millis();
+    let now_ms = jiff::Timestamp::now().as_millisecond();
     let mut token = cred.access_token.clone();
     let mut refreshed = false;
     if cred.expires_at > 0 && cred.expires_at <= now_ms + 60_000 {
@@ -1673,7 +1661,7 @@ async fn check_live_usage_anthropic(credential_key: Option<String>) -> Result<Va
     let overage_disabled_reason = h("anthropic-ratelimit-unified-overage-disabled-reason");
     let fallback_pct = h_f64("anthropic-ratelimit-unified-fallback-percentage");
 
-    let now_epoch = chrono::Utc::now().timestamp();
+    let now_epoch = jiff::Timestamp::now().as_second();
     let five_h_resets_in = five_h_reset.map(|r| (r - now_epoch).max(0));
     let seven_d_resets_in = seven_d_reset.map(|r| (r - now_epoch).max(0));
 
@@ -1698,7 +1686,7 @@ async fn check_live_usage_anthropic(credential_key: Option<String>) -> Result<Va
         "overage_status": overage_status,
         "overage_disabled_reason": overage_disabled_reason,
         "fallback_pct": fallback_pct,
-        "checked_at": chrono::Utc::now().to_rfc3339(),
+        "checked_at": crate::timeutil::now_rfc3339(),
     }))
 }
 
@@ -1860,7 +1848,7 @@ async fn check_live_usage_cursor() -> Result<Value, String> {
         })
         .unwrap_or_default();
 
-    let now_epoch = chrono::Utc::now().timestamp();
+    let now_epoch = jiff::Timestamp::now().as_second();
     let resets_in_secs = cycle_end_epoch.map(|e| (e - now_epoch).max(0));
     let is_rate_limited = total_pct_used.is_some_and(|p| p >= 100.0);
 
@@ -1874,7 +1862,7 @@ async fn check_live_usage_cursor() -> Result<Value, String> {
             "resets_in_secs": resets_in_secs,
             "status": if is_rate_limited { "rate_limited" } else { "allowed" },
         },
-        "checked_at": chrono::Utc::now().to_rfc3339(),
+        "checked_at": crate::timeutil::now_rfc3339(),
         "cursor_plan": {
             "total_spend_cents": total_spend_cents,
             "limit_cents": limit_cents,
@@ -1993,7 +1981,7 @@ async fn check_live_usage_openai() -> Result<Value, String> {
         })
         .unwrap_or_default();
 
-    let now_epoch = chrono::Utc::now().timestamp();
+    let now_epoch = jiff::Timestamp::now().as_second();
 
     // Map to the same shape the frontend expects
     Ok(json!({
@@ -2017,7 +2005,7 @@ async fn check_live_usage_openai() -> Result<Value, String> {
         },
         "reset_credits": reset_credits,
         "additional_windows": additional_windows,
-        "checked_at": chrono::Utc::now().to_rfc3339(),
+        "checked_at": crate::timeutil::now_rfc3339(),
         "_raw": body, // include raw response for debugging
     }))
 }
@@ -2048,7 +2036,7 @@ async fn check_live_usage_gemini_local() -> Result<Value, String> {
     }
 
     // Get today's date in local time for comparison with file mtime
-    let today = chrono::Local::now().date_naive();
+    let today = crate::timeutil::local_date();
 
     let mut total_sessions: u64 = 0;
     let mut total_messages: u64 = 0;
@@ -2093,11 +2081,14 @@ async fn check_live_usage_gemini_local() -> Result<Value, String> {
                 Ok(m) => m,
                 Err(_) => continue,
             };
-            let modified: chrono::DateTime<chrono::Local> = match metadata.modified() {
-                Ok(t) => t.into(),
-                Err(_) => continue,
+            let Some(modified) = metadata
+                .modified()
+                .ok()
+                .and_then(|time| jiff::Timestamp::try_from(time).ok())
+            else {
+                continue;
             };
-            if modified.date_naive() != today {
+            if jiff::tz::TimeZone::system().to_datetime(modified).date() != today {
                 continue;
             }
 
@@ -2215,7 +2206,7 @@ async fn check_live_usage_gemini_api() -> Result<Value, String> {
         .get("expiry_date")
         .and_then(|v| v.as_i64())
         .unwrap_or(0);
-    let now_millis = chrono::Utc::now().timestamp_millis();
+    let now_millis = jiff::Timestamp::now().as_millisecond();
 
     if expiry_date > 0 && now_millis >= expiry_date {
         return Ok(json!({
@@ -2223,7 +2214,7 @@ async fn check_live_usage_gemini_api() -> Result<Value, String> {
             "source": "api",
             "token_status": "expired",
             "rate_limit": null,
-            "checked_at": chrono::Utc::now().to_rfc3339(),
+            "checked_at": crate::timeutil::now_rfc3339(),
         }));
     }
 
@@ -2244,7 +2235,7 @@ async fn check_live_usage_gemini_api() -> Result<Value, String> {
             "source": "api",
             "token_status": "expired",
             "rate_limit": null,
-            "checked_at": chrono::Utc::now().to_rfc3339(),
+            "checked_at": crate::timeutil::now_rfc3339(),
         }));
     }
 
@@ -2285,7 +2276,7 @@ async fn check_live_usage_gemini_api() -> Result<Value, String> {
         "source": "api",
         "token_status": "valid",
         "rate_limit": rate_limit,
-        "checked_at": chrono::Utc::now().to_rfc3339(),
+        "checked_at": crate::timeutil::now_rfc3339(),
     }))
 }
 
@@ -2326,7 +2317,7 @@ async fn check_live_usage_gemini_quota() -> Result<Value, String> {
         .get("expiry_date")
         .and_then(|v| v.as_i64())
         .unwrap_or(0);
-    let now_millis = chrono::Utc::now().timestamp_millis();
+    let now_millis = jiff::Timestamp::now().as_millisecond();
     let mut access_token = creds
         .get("access_token")
         .and_then(|v| v.as_str())
@@ -2466,7 +2457,7 @@ async fn check_live_usage_gemini_quota() -> Result<Value, String> {
         "supported": true,
         "project_id": project_id,
         "buckets": model_quotas,
-        "checked_at": chrono::Utc::now().to_rfc3339(),
+        "checked_at": crate::timeutil::now_rfc3339(),
     }))
 }
 
@@ -2573,7 +2564,7 @@ fn build_rate_window(
     reset_at_epoch: Option<i64>,
     window_total_secs: Option<i64>,
 ) -> Value {
-    let now_epoch = chrono::Utc::now().timestamp();
+    let now_epoch = jiff::Timestamp::now().as_second();
     let resets_in_secs = reset_at_epoch.map(|e| (e - now_epoch).max(0));
     let is_rate_limited = utilization_pct.is_some_and(|p| p >= 100.0);
     json!({
@@ -2588,9 +2579,9 @@ fn build_rate_window(
 
 fn parse_rfc3339_epoch(value: Option<&Value>) -> Option<i64> {
     let raw = value.and_then(|v| v.as_str())?;
-    chrono::DateTime::parse_from_rfc3339(raw)
+    crate::timeutil::parse_rfc3339(raw)
         .ok()
-        .map(|dt| dt.timestamp())
+        .map(crate::timeutil::unix_seconds)
 }
 
 /// Devin live quota via Codeium `GetPlanStatus` (weekly + daily remaining %).
@@ -2658,7 +2649,7 @@ async fn check_live_usage_devin() -> Result<Value, String> {
         "quota_plan": plan_name,
         "five_h": build_rate_window(weekly_used, weekly_reset_epoch, Some(SECS_PER_WEEK)),
         "seven_d": build_rate_window(daily_used, daily_reset_epoch, Some(SECS_PER_DAY)),
-        "checked_at": chrono::Utc::now().to_rfc3339(),
+        "checked_at": crate::timeutil::now_rfc3339(),
         "devin_plan": {
             "plan_name": plan_name,
             "plan_end": plan_end,
@@ -2722,9 +2713,9 @@ async fn check_live_usage_grok() -> Result<Value, String> {
         .or_else(|| config.pointer("/currentPeriod/start"))
         .and_then(|v| v.as_str());
     let reset_at_epoch = period_end.and_then(|s| {
-        chrono::DateTime::parse_from_rfc3339(s)
+        crate::timeutil::parse_rfc3339(s)
             .ok()
-            .map(|dt| dt.timestamp())
+            .map(crate::timeutil::unix_seconds)
     });
     let window_total_secs = match (
         parse_rfc3339_epoch(config.get("billingPeriodStart")),
@@ -2735,7 +2726,7 @@ async fn check_live_usage_grok() -> Result<Value, String> {
             Some(end - start)
         }
         (_, _, Some(end)) => {
-            let now = chrono::Utc::now().timestamp();
+            let now = jiff::Timestamp::now().as_second();
             let remaining = (end - now).max(0);
             // If usage is mid-cycle, infer window length from remaining time when start is absent.
             if let Some(used_pct) = used_pct.filter(|pct| *pct > 0.0 && *pct < 100.0) {
@@ -2754,10 +2745,10 @@ async fn check_live_usage_grok() -> Result<Value, String> {
     // log entry itself is older than a couple of days — either way, the
     // used/rate-limited percentage no longer reflects reality and shouldn't
     // be asserted as current status.
-    let now_ts = chrono::Utc::now().timestamp();
-    let fetched_at_epoch = chrono::DateTime::parse_from_rfc3339(&fetched_at)
+    let now_ts = jiff::Timestamp::now().as_second();
+    let fetched_at_epoch = crate::timeutil::parse_rfc3339(&fetched_at)
         .ok()
-        .map(|dt| dt.timestamp());
+        .map(crate::timeutil::unix_seconds);
     let period_expired = grok_billing_period_expired(now_ts, reset_at_epoch);
     let log_stale = grok_billing_log_stale(now_ts, fetched_at_epoch);
     let is_stale = period_expired || log_stale;
@@ -2800,7 +2791,7 @@ async fn check_live_usage_grok() -> Result<Value, String> {
         "quota_plan": subscription_tier,
         "five_h": five_h,
         "checked_at": if fetched_at.is_empty() {
-            chrono::Utc::now().to_rfc3339()
+            crate::timeutil::now_rfc3339()
         } else {
             fetched_at
         },
@@ -2972,7 +2963,7 @@ mod tests {
     fn rate_window_marks_exhausted_quota() {
         let window = build_rate_window(
             Some(100.0),
-            Some(chrono::Utc::now().timestamp() + 60),
+            Some(jiff::Timestamp::now().as_second() + 60),
             Some(60),
         );
 

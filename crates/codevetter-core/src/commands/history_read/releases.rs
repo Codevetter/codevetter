@@ -7,7 +7,7 @@ use crate::commands::{
     },
     structural_graph::types::stable_graph_id,
 };
-use chrono::{DateTime, Utc};
+
 use serde_json::Value as JsonValue;
 
 const DEFAULT_RELEASE_PAGE_LIMIT: usize = 100;
@@ -395,7 +395,9 @@ impl<'a> HistoryReadService<'a> {
             revision_sha: row.revision_sha,
             ordinal: row.ordinal,
             tagged_at: row.tagged_at.and_then(|seconds| {
-                DateTime::<Utc>::from_timestamp(seconds, 0).map(|value| value.to_rfc3339())
+                jiff::Timestamp::from_second(seconds)
+                    .ok()
+                    .map(crate::timeutil::format_rfc3339_utc)
             }),
             coincident_tags: row.coincident_tags,
             interval: row.interval_coverage_kind.map(|coverage_kind| {

@@ -1,7 +1,6 @@
 use crate::{
     commands::history_graph::repository_tag_fingerprint, mcp::limits::MAX_AUDIT_ROWS, DbState,
 };
-use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -173,7 +172,7 @@ pub fn record_mcp_audit(
                 duration_ms.min(i64::MAX as u64) as i64,
                 result_count.min(i64::MAX as usize) as i64,
                 response_bytes.min(i64::MAX as usize) as i64,
-                Utc::now().to_rfc3339(),
+                crate::timeutil::now_rfc3339(),
             ],
         )
         .map_err(|error| format!("Record MCP access metadata: {error}"))?;
@@ -288,7 +287,7 @@ pub fn load_mcp_repository_settings(
         .map_err(|error| format!("Load repository history status: {error}"))?;
     // A disabled scope is safe to preview and gives the user an exact,
     // credential-free client command before they opt into exposure.
-    let now = Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     connection
         .execute(
             "INSERT INTO mcp_repository_scopes (
@@ -397,7 +396,7 @@ pub fn update_mcp_repository_enabled(
         if enabled && !indexed {
             return Err("Build release history in Repo before enabling MCP".to_string());
         }
-        let now = Utc::now().to_rfc3339();
+        let now = crate::timeutil::now_rfc3339();
         connection
             .execute(
                 "INSERT INTO mcp_repository_scopes (
@@ -461,7 +460,7 @@ pub fn run_mcp_settings_operation(
     };
     Ok(McpSettingsReceipt {
         schema_version: MCP_SETTINGS_SCHEMA_VERSION.to_string(),
-        generated_at: Utc::now().to_rfc3339(),
+        generated_at: crate::timeutil::now_rfc3339(),
         operation,
         cleared_audit_rows,
         settings,

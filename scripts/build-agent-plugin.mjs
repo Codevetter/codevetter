@@ -12,6 +12,7 @@ const templates = [
   '.codex-plugin/plugin.json',
   '.mcp.json',
   'mcp.json',
+  'codex-mcp.json',
   'README.md',
 ];
 export const pluginAssets = {

@@ -147,7 +147,7 @@ pub async fn synthesize_unpack_report(
 
     {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = crate::timeutil::now_rfc3339();
         crate::db::with_busy_retry(
             || {
                 conn.execute(
@@ -284,7 +284,7 @@ async fn run_unpack_synthesis(
 
     {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
-        let completed_at = chrono::Utc::now().to_rfc3339();
+        let completed_at = crate::timeutil::now_rfc3339();
         let activity = queries::ActivityInput {
             agent_id: None,
             event_type: Some("repo_unpacked_completed".to_string()),
@@ -952,7 +952,7 @@ pub fn persist_unpack_scan_snapshot_from_connection(
         super::unpack_scan_profile::UnpackScanProfiler::new("local_scan_persist");
     let inventory_json = serde_json::to_string(&inventory).map_err(|error| error.to_string())?;
     persist_profiler.step("serialize", "JSON serialize (inventory → SQLite)");
-    let created_at = chrono::Utc::now().to_rfc3339();
+    let created_at = crate::timeutil::now_rfc3339();
 
     crate::db::with_busy_retry(
         || {
@@ -1909,7 +1909,7 @@ fn mark_unpack_failed(
     preserve_inventory: bool,
 ) {
     if let Ok(conn) = db.0.lock() {
-        let completed_at = chrono::Utc::now().to_rfc3339();
+        let completed_at = crate::timeutil::now_rfc3339();
         let sql = if preserve_inventory {
             "UPDATE repo_unpacked_reports
              SET status = CASE
