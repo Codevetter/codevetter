@@ -482,6 +482,13 @@ private struct PerformanceReceiptDesk: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
+      if let result = model.performanceResultReceipt, result.operation == .verifyPaired,
+        let feedback = PairedPerformanceFeedback(result: result.result)
+      {
+        PairedPerformanceFeedbackView(feedback: feedback)
+          .padding(22)
+        Rectangle().fill(EvidenceStyle.separator).frame(height: 1)
+      }
       VStack(alignment: .leading, spacing: 15) {
         HStack(alignment: .top) {
           VStack(alignment: .leading, spacing: 6) {

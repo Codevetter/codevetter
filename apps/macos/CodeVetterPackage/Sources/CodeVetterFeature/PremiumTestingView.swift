@@ -19,7 +19,7 @@ struct PremiumTestingView: View {
       PremiumPageHeader(
         eyebrow: "Runtime evidence",
         title: "Testing",
-        subtitle: "Test a deployed preview against an exact code change using read-only browser journeys"
+        subtitle: "Inspect repository test results and verify deployed previews against exact changes"
       ) {
         StatusPill(label: model.testingState.rawValue, color: testingStatusColor)
       }
@@ -69,10 +69,24 @@ struct PremiumTestingView: View {
     VStack(spacing: 0) {
       ScrollView {
         VStack(alignment: .leading, spacing: 18) {
+          if let receipt = model.receipt, receipt.repoPath == model.repositoryPath,
+            let feedback = LocalCheckFeedback(receipt: receipt)
+          {
+            LocalCheckFeedbackView(feedback: feedback)
+            HStack {
+              Text("Opened check · \(String(receipt.source.headSha.prefix(12)))")
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(.secondary)
+              Spacer()
+              repositoryResultsButton
+            }
+          } else {
+            repositoryResultsButton
+          }
           VStack(alignment: .leading, spacing: 5) {
             Text("test your deployed preview")
               .font(EvidenceStyle.headingFont(18))
-            Text("Choose a change and its preview URL. For repository checks without a deployed preview, use Review.")
+            Text("Choose a change and its preview URL.")
               .font(.system(size: 11))
               .foregroundStyle(.secondary)
           }
@@ -429,6 +443,15 @@ struct PremiumTestingView: View {
     }
   }
 
+  private var repositoryResultsButton: some View {
+    Button("open repository test results") {
+      model.runsShowsInvocations = false
+      model.section = .runs
+    }
+    .premiumSecondaryButton()
+    .controlSize(.small)
+  }
+
   private var repositoryLabel: String {
     guard !model.repositoryPath.isEmpty else { return "No repository selected" }
     return URL(fileURLWithPath: model.repositoryPath).lastPathComponent
@@ -619,6 +642,35 @@ private struct TestingEvidenceView: View {
     return Array(prioritized.prefix(2))
   }
 
+  private var journeyResults: some View {
+    let total = receipt.journeys.count
+    let passed = receipt.journeys.filter(\.pass).count
+    return VStack(alignment: .leading, spacing: 8) {
+      PremiumFieldLabel("BROWSER JOURNEYS")
+      HStack(spacing: 14) {
+        Label("\(passed) passed", systemImage: "checkmark.circle")
+          .foregroundStyle(EvidenceStyle.success)
+        if passed < total {
+          Label("\(total - passed) did not pass", systemImage: "xmark.circle")
+            .foregroundStyle(EvidenceStyle.failure)
+        }
+      }
+      .font(.system(size: 11, weight: .medium))
+      GeometryReader { geometry in
+        HStack(spacing: 0) {
+          Rectangle().fill(EvidenceStyle.success)
+            .frame(width: geometry.size.width * Double(passed) / Double(max(total, 1)))
+          Rectangle().fill(EvidenceStyle.failure)
+        }
+        .clipShape(Capsule())
+      }
+      .frame(height: 5)
+      .accessibilityHidden(true)
+    }
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier("preview-journey-results")
+  }
+
   var body: some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 14) {
@@ -646,14 +698,6 @@ private struct TestingEvidenceView: View {
         .background(EvidenceStyle.surface, in: RoundedRectangle(cornerRadius: 12))
         .overlay { RoundedRectangle(cornerRadius: 12).stroke(EvidenceStyle.separator) }
 
-        HStack {
-          PremiumFieldLabel("BROWSER JOURNEYS")
-          Spacer()
-          Text("\(receipt.journeys.filter(\.pass).count)/\(receipt.journeys.count) passed")
-            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-            .foregroundStyle(.secondary)
-        }
-
         if receipt.journeys.isEmpty {
           Label("No browser journey evidence was produced", systemImage: "exclamationmark.triangle")
             .font(.system(size: 11))
@@ -662,6 +706,7 @@ private struct TestingEvidenceView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(EvidenceStyle.warning.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
         } else {
+          journeyResults
           ForEach(displayedJourneys) { journey in
             VStack(alignment: .leading, spacing: 9) {
               HStack {
