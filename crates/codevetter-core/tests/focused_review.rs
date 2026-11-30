@@ -45,6 +45,7 @@ fn focused_review_executes_correctness_skips_measurement_and_blocks_recursive_re
     git(&repo, &["config", "user.email", "fixture@example.test"]);
     let outside = root.path().join("outside.mjs");
     std::fs::write(&outside, "outside data fixture\n").unwrap();
+    std::os::unix::fs::symlink(&outside, repo.join("linked.mjs")).unwrap();
     std::fs::write(repo.join(".gitattributes"), "source.mjs filter=fixture\n").unwrap();
     std::fs::write(
         repo.join(".gitignore"),
@@ -60,8 +61,7 @@ fn focused_review_executes_correctness_skips_measurement_and_blocks_recursive_re
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-m", "baseline"]);
     std::fs::write(repo.join("source.mjs"), "export const value = 2;\n").unwrap();
-    std::os::unix::fs::symlink(&outside, repo.join("linked.mjs")).unwrap();
-    git(&repo, &["add", "source.mjs", "linked.mjs"]);
+    git(&repo, &["add", "source.mjs"]);
     git(&repo, &["commit", "-m", "candidate"]);
     git(&repo, &["config", "diff.context", "0"]);
 
@@ -96,7 +96,7 @@ if [ -n "$CV_REVIEW_MUTATE" ]; then
         sleep 0.3
     fi
 fi
-if [ -n "$CV_REVIEW_READY" ]; then
+if [ -n "$CV_REPORT_LINK" ]; then
     printf '%s\n' '{"findings":[{"filePath":"linked.mjs","line":1,"title":"Fixture source link","summary":"Check committed link qualification","severity":"medium"}],"score":100,"summary":"Fixture review complete"}'
     exit 0
 fi
@@ -143,6 +143,8 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
     assert!(plan.status.success());
     let plan: Value = serde_json::from_slice(&plan.stdout).expect("canonical plan");
     let approved_spec = command()
+        .env("GIT_DIR", root.path().join("unrelated-git-dir"))
+        .env("GIT_WORK_TREE", root.path().join("shadow"))
         .args([
             "--preflight",
             "--spec",
@@ -316,4 +318,43 @@ printf '%s\n' '{"findings":[],"score":100,"summary":"Fixture review complete","t
         (1..=3).contains(&additional),
         "queued reviewer ran after drift"
     );
+
+    std::fs::remove_file(repo.join("linked.mjs")).unwrap();
+    std::os::unix::fs::symlink(
+        root.path().join("different-target"),
+        repo.join("linked.mjs"),
+    )
+    .unwrap();
+    git(&repo, &["add", "linked.mjs"]);
+    git(&repo, &["commit", "-m", "change link"]);
+    let link_only = command().output().unwrap();
+    let link_only: Value = serde_json::from_slice(&link_only.stdout).unwrap();
+    assert!(link_only["stages"]["review"]["limitations"]
+        .to_string()
+        .contains("Only symbolic links changed"));
+
+    std::fs::write(repo.join("source.mjs"), "export const value = 2;\n").unwrap();
+    git(
+        &repo,
+        &["commit", "--amend", "-am", "change source and link"],
+    );
+    let link = command()
+        .args([
+            "--task",
+            "Qualify review coverage for a changed symbolic link",
+        ])
+        .env("CV_REPORT_LINK", "1")
+        .output()
+        .unwrap();
+    let link: Value = serde_json::from_slice(&link.stdout).unwrap();
+    let evidence = &link["stages"]["review"]["evidence"];
+    assert_eq!(
+        evidence["findings_count"], 0,
+        "review: {}",
+        link["stages"]["review"]
+    );
+    assert_eq!(evidence["review_manifest"]["complete_coverage"], false);
+    assert!(evidence["review_readiness"]["limitations"]
+        .to_string()
+        .contains("symbolic links"));
 }

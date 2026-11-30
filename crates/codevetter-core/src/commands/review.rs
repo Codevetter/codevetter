@@ -34,6 +34,7 @@ pub(super) struct DetachedReviewSource {
     head: String,
     tree: [u8; 32],
     link_paths: std::collections::HashSet<String>,
+    regular_paths: std::collections::HashSet<String>,
 }
 
 impl DetachedReviewSource {
@@ -77,12 +78,25 @@ impl DetachedReviewSource {
         git(&["read-tree", "--reset", head])?;
         git(&["checkout-index", "--all"])?;
         let index = git(&["ls-files", "--stage", "-z"])?;
-        let link_paths = index
-            .split(|byte| *byte == 0)
-            .filter(|entry| entry.starts_with(b"120000 "))
-            .filter_map(|entry| std::str::from_utf8(entry).ok()?.split_once('\t'))
-            .map(|(_, path)| path.to_string())
-            .collect();
+        let mut link_paths = std::collections::HashSet::new();
+        let mut regular_paths = std::collections::HashSet::new();
+        for entry in index.split(|byte| *byte == 0) {
+            let Some((metadata, path)) = std::str::from_utf8(entry)
+                .ok()
+                .and_then(|entry| entry.split_once('\t'))
+            else {
+                continue;
+            };
+            match metadata.split_once(' ').map(|(mode, _)| mode) {
+                Some("120000") => {
+                    link_paths.insert(path.to_string());
+                }
+                Some("100644" | "100755") => {
+                    regular_paths.insert(path.to_string());
+                }
+                _ => {}
+            }
+        }
 
         let tree = review_tree_fingerprint(&checkout)
             .map_err(|error| format!("Could not fingerprint the review checkout: {error}"))?;
@@ -92,6 +106,7 @@ impl DetachedReviewSource {
             head: head.into(),
             tree,
             link_paths,
+            regular_paths,
         })
     }
 
@@ -108,13 +123,8 @@ impl DetachedReviewSource {
 }
 
 fn review_git(root: &Path) -> StdCommand {
-    let mut command = StdCommand::new("git");
+    let mut command = super::deterministic_review::bound_git(root);
     command
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_CONFIG_COUNT")
-        .env_remove("GIT_CONFIG_PARAMETERS")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -150,10 +160,19 @@ fn review_tree_fingerprint(root: &Path) -> std::io::Result<[u8; 32]> {
         ".git/config",
         ".git/info/attributes",
         ".git/objects/info/alternates",
+        ".git/shallow",
+        ".git/info/grafts",
     ] {
-        let bytes = std::fs::read(root.join(relative))?;
-        digest.update((bytes.len() as u64).to_le_bytes());
-        digest.update(bytes);
+        match std::fs::read(root.join(relative)) {
+            Ok(bytes) => {
+                digest.update((bytes.len() as u64).to_le_bytes());
+                digest.update(bytes);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                digest.update(u64::MAX.to_le_bytes());
+            }
+            Err(error) => return Err(error),
+        }
     }
     let mut directories = vec![PathBuf::new()];
     let mut buffer = [0; 16 * 1024];
@@ -1582,9 +1601,13 @@ async fn run_agent_json_in_checkout(
     }
 
     let mut command = TokioCommand::new(&cli_path);
+    for name in super::deterministic_review::GIT_REPOSITORY_ENV {
+        command.env_remove(name);
+    }
     command
         .args(review_executor_arguments(cli_cmd, &prompt))
         .env(REVIEW_WORKER_ENV, "1")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
         .current_dir(&repo_path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -2201,7 +2224,14 @@ pub(super) async fn run_cli_review_core_at(
 
     // 1. Resolve a safe immutable target and create the zero-model coverage manifest
     // before any provider process starts. Unknown option-like ranges fail closed.
-    let target = crate::commands::deterministic_review::resolve_target(&repo_path, &diff_range)?;
+    let target = match checkout {
+        Some(source) => super::deterministic_review::resolve_checkout_target(
+            Path::new(&repo_path),
+            &source.checkout,
+            &diff_range,
+        )?,
+        None => super::deterministic_review::resolve_target(&repo_path, &diff_range)?,
+    };
     if checkout.is_some_and(|source| source.head != target.head_sha || !source.is_clean()) {
         return Err("Detached review source changed before executor dispatch".into());
     }
@@ -2227,12 +2257,27 @@ pub(super) async fn run_cli_review_core_at(
         "standards_pack": standards_pack,
     })
     .to_string();
-    let units = crate::commands::deterministic_review::plan_units_from_checkout(
+    let mut units = crate::commands::deterministic_review::plan_units_from_checkout(
         &target,
         &agent,
         &planning_context,
         Path::new(review_path),
     )?;
+    if let Some(source) = checkout {
+        if !units.is_empty()
+            && units
+                .iter()
+                .all(|unit| source.link_paths.contains(&unit.file_path))
+        {
+            return Err("Only symbolic links changed; the approved commit has no anchorable source for review".into());
+        }
+        for unit in &mut units {
+            if source.link_paths.contains(&unit.file_path) {
+                unit.coverage_state = super::deterministic_review::ReviewCoverageState::Skipped;
+                unit.coverage_reason = Some("committed_link_has_no_anchorable_source".to_string());
+            }
+        }
+    }
     let run_id = uuid::Uuid::new_v4().to_string();
     let mut review_manifest = crate::commands::deterministic_review::new_manifest_from_checkout(
         run_id,
@@ -2270,7 +2315,7 @@ pub(super) async fn run_cli_review_core_at(
 
     let anchorable_changed_files = changed_files
         .iter()
-        .filter(|file| checkout.is_none_or(|source| !source.link_paths.contains(*file)))
+        .filter(|file| checkout.is_none_or(|source| source.regular_paths.contains(*file)))
         .cloned()
         .collect::<Vec<_>>();
     let files_section = if changed_files.is_empty() {
@@ -2792,9 +2837,10 @@ pub(super) async fn run_cli_review_core_at(
     // 5. Qualify candidates against exact current repository source before
     // dedupe, scoring, persistence, proof, or actionable UI.
     let final_candidates = findings_from(&parsed);
-    review_manifest.stale =
-        !crate::commands::deterministic_review::target_is_current(&review_manifest.target)
-            || checkout.is_some_and(|source| !source.is_clean());
+    review_manifest.stale = match checkout {
+        Some(source) => !source.is_clean(),
+        None => !super::deterministic_review::target_is_current(&review_manifest.target),
+    };
     if review_manifest.stale {
         for diagnostic in &mut prequalification_diagnostics {
             diagnostic.state =
@@ -2907,6 +2953,14 @@ pub(super) async fn run_cli_review_core_at(
             "{incomplete_units} of {} review units did not complete",
             review_manifest.units.len()
         ));
+    }
+    if checkout.is_some_and(|source| {
+        changed_files
+            .iter()
+            .any(|path| source.link_paths.contains(path))
+    }) {
+        readiness_limitations
+            .push("Committed symbolic links lack an anchorable source file".to_string());
     }
     if let Some(error) = coordinator_failed.as_ref() {
         readiness_limitations.push(format!(

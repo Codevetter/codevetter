@@ -904,7 +904,7 @@ fn require_checked_out_head(repo: &Path, expected: &str) -> Result<(), String> {
 }
 
 fn git_text(repo: &Path, arguments: &[&str]) -> Result<String, String> {
-    let output = std::process::Command::new("git")
+    let output = super::deterministic_review::bound_git(repo)
         .args(arguments)
         .current_dir(repo)
         .stdin(Stdio::null())

@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -128,8 +127,7 @@ pub(super) fn load_committed_spec_packet(
 ) -> Result<Option<SpecPacket>, String> {
     read_spec_packet(paths, |path| {
         let git = |args: &[&str]| {
-            let output = Command::new("git")
-                .env("GIT_NO_REPLACE_OBJECTS", "1")
+            let output = super::deterministic_review::bound_git(repo)
                 .arg("--literal-pathspecs")
                 .args(args)
                 .current_dir(repo)
