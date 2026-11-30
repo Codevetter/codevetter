@@ -190,6 +190,7 @@ async function runVitestJson(launch, args) {
       if (!metadata.isFile()) throw new Error('Vitest report is not a regular file');
       const buffer = Buffer.alloc(LIMITS.outputBytes + 1);
       const { bytesRead } = await report.read(buffer, 0, buffer.length, 0);
+      if (bytesRead === 0) return execution;
       return {
         ...execution,
         stdout: buffer.subarray(0, Math.min(bytesRead, LIMITS.outputBytes)).toString('utf8'),
