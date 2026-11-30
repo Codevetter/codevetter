@@ -1790,6 +1790,8 @@ public struct VerificationSource: Codable, Sendable {
   public let headSha: String
   public let changedPaths: [String]
 
+  var resolvedRange: String { "\(baseSha)..\(headSha)" }
+
   enum CodingKeys: String, CodingKey {
     case kind, input
     case baseSha = "base_sha"
@@ -1867,7 +1869,7 @@ public final class CodeVetterProcessRunner: @unchecked Sendable {
       "--agent", request.reviewAgent,
     ]
     if !preflight, let source = request.expectedSource {
-      arguments += ["--expect-source", "\(source.baseSha)..\(source.headSha)"]
+      arguments += ["--expect-source", source.resolvedRange]
     }
     for path in request.specPaths {
       arguments += ["--spec", path]

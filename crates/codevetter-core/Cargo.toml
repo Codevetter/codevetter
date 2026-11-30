@@ -63,12 +63,13 @@ tree-sitter-typescript = "0.23.2"
 # Official MCP lifecycle/framing/schema implementation. Only local stdio server
 # features are enabled: no HTTP transport, OAuth, client, or network stack.
 rmcp = { version = "=3.9.0", default-features = false, features = ["server", "transport-io", "macros"] }
+# Give sandbox inference an empty private directory with automatic cleanup.
+tempfile = "3"
 
 [dev-dependencies]
 # In-process protocol client and temporary repositories are test-only; the
 # shipped sidecar keeps the minimal server/stdio feature set above.
 rmcp = { version = "=3.9.0", default-features = false, features = ["client", "server", "transport-io"] }
-tempfile = "3"
 
 [profile.dev]
 debug = 1

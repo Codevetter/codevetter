@@ -186,16 +186,27 @@ async fn run_branch_sandbox_with_emitter(
     emit: SandboxStepEmitter,
 ) -> Result<SandboxRunResult, String> {
     let synthesis_args = sandbox_synthesis_args(&input.options.provider)?;
-    let executable = resolve_agent_cli_path(&input.options.provider)?;
-    let executable = std::path::absolute(&executable).map_err(|error| error.to_string())?;
-    if !is_executable_file(&executable) {
-        return Err(format!(
-            "Sandbox agent executor `{}` is unavailable.",
-            input.options.provider
-        ));
-    }
     let started = Instant::now();
     let run_id = uuid::Uuid::new_v4().to_string();
+    let executable = PathBuf::from(resolve_agent_cli_path(&input.options.provider)?);
+    if !executable.is_absolute() || !is_executable_file(&executable) {
+        return Ok(failed_result(
+            run_id,
+            &input,
+            started.elapsed(),
+            None,
+            None,
+            vec![],
+            None,
+            &format!(
+                "Sandbox agent executor `{}` is unavailable",
+                input.options.provider
+            ),
+        ));
+    }
+    // Inference uses supplied evidence and must not load configuration from the candidate checkout.
+    let inference_dir =
+        tempfile::tempdir().map_err(|error| format!("Inference directory: {error}"))?;
 
     emit(SandboxStep::Phase {
         phase: "setup".into(),
@@ -292,7 +303,7 @@ async fn run_branch_sandbox_with_emitter(
             project_dir: None, // server is already up; don't re-launch
         };
         let brain = CliBrain::new(input.options.provider.clone(), None)
-            .with_working_directory(worktree_path.clone());
+            .with_process_context(executable.clone(), inference_dir.path().to_path_buf());
         let emit_agent = emit.clone();
         let result = run_with_brain(agent_input, brain, move |step| {
             emit_agent(SandboxStep::Agent { step: step.clone() });
@@ -332,7 +343,7 @@ async fn run_branch_sandbox_with_emitter(
     let synth = synthesize_verdict(
         &executable,
         synthesis_args,
-        &worktree_path,
+        inference_dir.path(),
         &input.branch,
         &agent_steps,
         test_result.as_ref(),
@@ -763,13 +774,13 @@ fn sandbox_synthesis_args(provider: &str) -> Result<&'static [&'static str], Str
 async fn synthesize_verdict(
     executable: &Path,
     args: &[&str],
-    worktree: &Path,
+    directory: &Path,
     branch: &str,
     agent_steps: &[AgentStep],
     test_result: Option<&TestRunResult>,
 ) -> Result<Synthesis, String> {
     let prompt = build_synthesis_prompt(branch, agent_steps, test_result);
-    let raw = spawn_oneshot(executable, args, worktree, &prompt).await?;
+    let raw = spawn_oneshot(executable, args, directory, &prompt).await?;
     parse_synthesis(&raw)
 }
 
@@ -865,13 +876,13 @@ Findings should ONLY be things execution revealed that pure inspection could not
 async fn spawn_oneshot(
     program: &Path,
     args: &[&str],
-    worktree: &Path,
+    directory: &Path,
     prompt: &str,
 ) -> Result<String, String> {
     use tokio::io::AsyncWriteExt;
     let mut child = Command::new(program)
         .args(args)
-        .current_dir(worktree)
+        .current_dir(directory)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -1074,14 +1085,14 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn synthesis_child_uses_the_candidate_worktree() {
-        let worktree = tempfile::tempdir().unwrap();
-        let output = spawn_oneshot(Path::new("/bin/pwd"), &[], worktree.path(), "")
+    async fn synthesis_child_uses_the_inference_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = spawn_oneshot(Path::new("/bin/pwd"), &[], directory.path(), "")
             .await
             .unwrap();
         assert_eq!(
             Path::new(output.trim()).canonicalize().unwrap(),
-            worktree.path().canonicalize().unwrap()
+            directory.path().canonicalize().unwrap()
         );
     }
 

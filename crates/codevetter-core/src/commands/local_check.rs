@@ -24,7 +24,7 @@ use super::spec_coverage::{
     compose_spec_coverage, load_spec_packet, validate_selected_requirements, SpecCoverageReceipt,
     SpecEvidenceReference, SpecExecutionOutcome,
 };
-use super::trex_preview::{resolve_scope_change, TrexSourceReceipt};
+use super::trex_preview::{resolve_scope_change, TrexChangeKind, TrexSourceReceipt};
 
 const MAX_RUNTIME_OUTPUT_BYTES: usize = 512 * 1024;
 const RUNTIME_DEADLINE: Duration = Duration::from_secs(10 * 60);
@@ -178,6 +178,7 @@ where
         repo_path,
         repo_text,
         source,
+        diff_range,
         spec_packet,
         test_plan,
         correctness_selection,
@@ -186,7 +187,6 @@ where
         performance_target,
         performance_selection_limitation,
     } = prepared;
-    let diff_range = format!("{}...{}", source.base_sha, source.head_sha);
     let mut review_task = compose_review_task(&input.task, spec_packet.as_ref());
     if let Some(context) = input
         .standards_context
@@ -614,6 +614,7 @@ struct PreparedLocalCheck {
     repo_path: PathBuf,
     repo_text: String,
     source: TrexSourceReceipt,
+    diff_range: String,
     spec_packet: Option<super::spec_coverage::SpecPacket>,
     test_plan: Result<EvidenceScopePlan, String>,
     correctness_selection: Option<CorrectnessSelection>,
@@ -644,18 +645,18 @@ async fn prepare_local_check(input: &LocalCheckInput) -> Result<PreparedLocalChe
         }
     }
     require_checked_out_head(&repo_path, &source.head_sha)?;
+    let separator = match source.kind {
+        TrexChangeKind::Range if !source.input.contains("...") => "..",
+        _ => "...",
+    };
+    let diff_range = format!("{}{separator}{}", source.base_sha, source.head_sha);
     let spec_packet = load_spec_packet(&repo_path, &input.spec_paths)?;
     validate_selected_requirements(spec_packet.as_ref(), &input.selected_requirement_ids)?;
-    let test_plan = discover_plan(&repo_text, &input.change, EvidenceScopeConsumer::Testing).await;
+    let test_plan = discover_plan(&repo_text, &diff_range, EvidenceScopeConsumer::Testing).await;
     let performance_plan = if input.skip_performance {
         Err("Performance deliberately skipped; no performance result is claimed".into())
     } else {
-        discover_plan(
-            &repo_text,
-            &input.change,
-            EvidenceScopeConsumer::Performance,
-        )
-        .await
+        discover_plan(&repo_text, &diff_range, EvidenceScopeConsumer::Performance).await
     };
     let correctness_target = select_target(input.test_target.clone(), test_plan.as_ref().ok());
     let correctness_selection = correctness_selection(
@@ -676,6 +677,7 @@ async fn prepare_local_check(input: &LocalCheckInput) -> Result<PreparedLocalChe
         repo_path,
         repo_text,
         source,
+        diff_range,
         spec_packet,
         test_plan,
         correctness_selection,

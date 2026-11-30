@@ -22,7 +22,7 @@
 //!   - codex:  `exec --json [-i FILE…]` with system prompt embedded in prompt
 //!     body; collect text from `item.completed → agent_message`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Mutex;
 
@@ -40,6 +40,7 @@ pub struct CliBrain {
     pub provider: String,
     pub model: Option<String>,
     working_directory: Option<PathBuf>,
+    executable: Option<PathBuf>,
     /// Captured from the first `claude -p` invocation's stream-json events.
     /// Subsequent calls pass `--resume <id>` to keep the same conversation
     /// (and hit Anthropic's prompt cache on the prefix).
@@ -57,14 +58,27 @@ impl CliBrain {
             provider,
             model,
             working_directory: None,
+            executable: None,
             session_id: Mutex::new(None),
             bare_mode,
         }
     }
 
-    pub(crate) fn with_working_directory(mut self, path: PathBuf) -> Self {
+    pub(crate) fn with_process_context(mut self, executable: PathBuf, path: PathBuf) -> Self {
         self.working_directory = Some(path);
+        self.executable = Some(executable);
         self
+    }
+
+    fn command(&self) -> Result<Command, String> {
+        let mut command = match self.executable.as_ref() {
+            Some(executable) => Command::new(executable),
+            None => Command::new(resolve_agent_cli_path(&self.provider)?),
+        };
+        if let Some(directory) = &self.working_directory {
+            command.current_dir(directory);
+        }
+        Ok(command)
     }
 
     #[cfg(test)]
@@ -77,14 +91,7 @@ impl Brain for CliBrain {
     async fn next_action(&self, ctx: BrainContext<'_>) -> Result<AgentAction, String> {
         let text = match self.provider.as_str() {
             "claude" => self.spawn_claude(&ctx).await?,
-            "codex" => {
-                spawn_codex(
-                    &ctx,
-                    self.model.as_deref(),
-                    self.working_directory.as_deref(),
-                )
-                .await?
-            }
+            "codex" => spawn_codex(self.command()?, &ctx, self.model.as_deref()).await?,
             other => {
                 return Err(format!(
                     "CliBrain: provider `{other}` not supported in the bundled brain. \
@@ -146,11 +153,8 @@ impl CliBrain {
             format!("User: {}", format_user_message_initial(ctx))
         };
 
-        let mut cmd = Command::new(resolve_agent_cli_path("claude")?);
+        let mut cmd = self.command()?;
         cmd.args(["-p", "--output-format", "stream-json", "--verbose"]);
-        if let Some(directory) = &self.working_directory {
-            cmd.current_dir(directory);
-        }
         if self.bare_mode {
             cmd.arg("--bare");
         }
@@ -220,13 +224,12 @@ impl CliBrain {
 }
 
 async fn spawn_codex(
+    mut cmd: Command,
     ctx: &BrainContext<'_>,
     model: Option<&str>,
-    directory: Option<&Path>,
 ) -> Result<String, String> {
     let prompt = build_codex_prompt(ctx);
 
-    let mut cmd = Command::new(resolve_agent_cli_path("codex")?);
     cmd.args([
         "exec",
         "--json",
@@ -236,9 +239,6 @@ async fn spawn_codex(
     ]);
     if let Some(m) = model {
         cmd.args(["--model", m]);
-    }
-    if let Some(directory) = directory {
-        cmd.current_dir(directory);
     }
     if let Some(path) = ctx.screenshot_path {
         cmd.arg("-i").arg(path);
@@ -527,7 +527,10 @@ mod tests {
             accessibility_tree: "(nothing)",
             screenshot_path: None,
         };
-        let text = spawn_codex(&ctx, None, None).await.expect("spawn codex");
+        let brain = CliBrain::new("codex".into(), None);
+        let text = spawn_codex(brain.command().unwrap(), &ctx, None)
+            .await
+            .expect("spawn codex");
         assert!(!text.is_empty(), "expected non-empty response");
     }
 }

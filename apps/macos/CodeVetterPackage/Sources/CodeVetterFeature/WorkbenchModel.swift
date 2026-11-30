@@ -61,7 +61,12 @@ public final class WorkbenchModel {
   public var task = "" {
     didSet { if task != oldValue { reviewAgent = "codex" } }
   }
-  public var reviewAgent = "codex"
+  public var reviewAgent = "codex" {
+    didSet {
+      guard reviewAgent != oldValue else { return }
+      reviewOptInSource = reviewAgent == "codex" ? nil : preflightReceipt?.source.resolvedRange
+    }
+  }
   public var choosingRepository = false
   public var choosingSpecs = false
   public var specPaths: [String] = [] {
@@ -265,6 +270,7 @@ public final class WorkbenchModel {
   private var runTask: Task<Void, Never>?
   private var activeReviewRequestID: String?
   private var reviewPlanFingerprint: String?
+  private var reviewOptInSource: String?
   private var xrayPreviewFingerprint: String?
   private var xrayTask: Task<Void, Never>?
   private var fixPacketTask: Task<Void, Never>?
@@ -354,6 +360,17 @@ public final class WorkbenchModel {
     ([repositoryPath, change, task, reviewAgent] + specPaths.sorted()
       + selectedRequirementIDs.sorted())
       .joined(separator: "\u{0}")
+  }
+
+  func bindReviewOptIn(to source: VerificationSource, executor: String) -> Bool {
+    guard reviewAgent == executor, executor != "codex" else { return true }
+    let resolved = source.resolvedRange
+    if let approved = reviewOptInSource, approved != resolved {
+      reviewAgent = "codex"
+      return false
+    }
+    reviewOptInSource = resolved
+    return true
   }
 
   public var isBusy: Bool {
@@ -954,7 +971,6 @@ public final class WorkbenchModel {
     guard let packet = fixPacketReceipt, canExecuteFixAttempt else { return }
     let selected = fixPacketSelectedFindingIDs.sorted()
     let agent = fixAttemptAgent
-    fixAttemptAgent = "codex"
     fixAttemptConfirmed = false
     fixAttemptLoading = true
     fixAttemptIssue = nil
@@ -963,6 +979,7 @@ public final class WorkbenchModel {
     fixAttemptTask = Task { [weak self] in
       guard let self else { return }
       defer {
+        fixAttemptAgent = "codex"
         fixAttemptLoading = false
         fixAttemptTask = nil
       }
@@ -2935,6 +2952,12 @@ public final class WorkbenchModel {
           preflightReceipt = result.receipt
           preflightReceiptJSON = result.rawJSON
           reviewPlanFingerprint = inputFingerprint
+          guard bindReviewOptIn(to: result.receipt.source, executor: request.reviewAgent) else {
+            reviewPlanFingerprint = nil
+            verificationState = .ready
+            statusMessage = "The planned source changed. Choose an executor and plan this change again."
+            return
+          }
           if let coverage = result.receipt.specCoverage {
             let known = Set(coverage.requirements.map(\.id))
             selectedRequirementIDs.formIntersection(known)

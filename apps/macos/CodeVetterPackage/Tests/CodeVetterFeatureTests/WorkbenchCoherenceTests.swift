@@ -100,6 +100,19 @@ import Testing
     #expect(model.reviewAgent == "codex")
   }
 
+  @Test func replanningAMovingRefRequiresAnotherExecutorChoice() {
+    let model = model()
+    let original = VerificationSource(
+      kind: "range", input: "main...HEAD", baseSha: "base", headSha: "first", changedPaths: [])
+    let moved = VerificationSource(
+      kind: "range", input: "main...HEAD", baseSha: "base", headSha: "second", changedPaths: [])
+    model.reviewAgent = "claude"
+    #expect(model.bindReviewOptIn(to: original, executor: "claude"))
+    #expect(model.bindReviewOptIn(to: original, executor: "claude"))
+    #expect(!model.bindReviewOptIn(to: moved, executor: "claude"))
+    #expect(model.reviewAgent == "codex")
+  }
+
   @Test func sourceOpeningUpdatesSharedContextWithoutAVisiblePage() throws {
     let model = model()
     model.repositoryPath = "/fixture/old"
