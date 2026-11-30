@@ -1,7 +1,9 @@
 //! Repository-scoped adapter over the same ledger reader used by `runs`.
 use crate::commands::{
     invocation_events::InvocationFilter,
-    invocation_ledger::{read_invocation_ledger, InvocationLedgerReceipt, InvocationLedgerSource},
+    invocation_ledger::{
+        read_mcp_invocation_ledger, InvocationLedgerReceipt, InvocationLedgerSource,
+    },
 };
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -26,7 +28,7 @@ pub fn invocation_list(
     let query: Query =
         serde_json::from_value(Value::Object(arguments)).map_err(|_| "invalid_invocation_query")?;
     let source = source.ok_or("invocation_ledger_not_configured")?;
-    read_invocation_ledger(
+    read_mcp_invocation_ledger(
         source,
         &InvocationFilter {
             repo_path: Some(repo_path.into()),
