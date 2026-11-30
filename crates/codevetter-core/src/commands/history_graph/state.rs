@@ -212,7 +212,7 @@ pub(crate) fn resolve_temporal_reference(
         HistoryTemporalReference::Revision { revision } => resolve_revision(root, revision),
         HistoryTemporalReference::Release { tag } => resolve_revision(root, tag),
         HistoryTemporalReference::Date { at } => {
-            chrono::DateTime::parse_from_rfc3339(at)
+            crate::timeutil::parse_rfc3339(at)
                 .map_err(|error| format!("History date must be RFC3339: {error}"))?;
             let revision = git_text(root, &["rev-list", "-1", &format!("--before={at}"), "HEAD"])?;
             if revision.is_empty() {

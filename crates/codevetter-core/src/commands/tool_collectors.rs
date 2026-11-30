@@ -223,7 +223,7 @@ async fn collect_tool_evidence_with_paths(
         .collect();
     Ok(ToolCollectionReceipt {
         schema_version: "codevetter.tool-collection/v1".into(),
-        ran_at: chrono::Utc::now().to_rfc3339(),
+        ran_at: crate::timeutil::now_rfc3339(),
         repo_path: repo_text,
         source,
         collectors,

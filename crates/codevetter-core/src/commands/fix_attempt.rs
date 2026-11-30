@@ -167,7 +167,7 @@ pub async fn execute_fix_attempt(
     let worktree_path = attempt_root.join("worktree");
     create_detached_worktree(&repository, &worktree_path, &packet.source.head_sha)?;
 
-    let started_at = chrono::Utc::now().to_rfc3339();
+    let started_at = crate::timeutil::now_rfc3339();
     let mut execution =
         run_fix_agent(&input.agent, &worktree_path, &render_agent_prompt(&packet)).await;
     if !execution.success {
@@ -392,7 +392,7 @@ pub fn discard_fix_attempt(
     receipt.operation = "discard".into();
     receipt.state = "discarded".into();
     receipt.worktree.retained = false;
-    receipt.completed_at = chrono::Utc::now().to_rfc3339();
+    receipt.completed_at = crate::timeutil::now_rfc3339();
     receipt.limitations.push(
         "The separately confirmed discard removed the isolated unmerged worktree; the source checkout was not modified."
             .into(),
@@ -1054,7 +1054,7 @@ fn terminal_receipt(
         recheck,
         limitations,
         started_at,
-        completed_at: chrono::Utc::now().to_rfc3339(),
+        completed_at: crate::timeutil::now_rfc3339(),
     }
 }
 

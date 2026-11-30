@@ -5954,8 +5954,8 @@ fn validate_owned_generation(
     identity.validate()
 }
 
-fn validate_timestamp(value: &str) -> Result<chrono::DateTime<chrono::FixedOffset>, String> {
-    chrono::DateTime::parse_from_rfc3339(value)
+fn validate_timestamp(value: &str) -> Result<jiff::Timestamp, String> {
+    crate::timeutil::parse_rfc3339(value)
         .map_err(|_| "Archaeology timestamps must be RFC 3339".to_string())
 }
 

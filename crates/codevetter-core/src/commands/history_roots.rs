@@ -84,7 +84,7 @@ pub fn run_history_roots(
 
     Ok(HistoryRootsReceipt {
         schema_version: HISTORY_ROOTS_SCHEMA_VERSION.to_string(),
-        generated_at: chrono::Utc::now().to_rfc3339(),
+        generated_at: crate::timeutil::now_rfc3339(),
         operation,
         database_available: connection.is_some(),
         changed_root,

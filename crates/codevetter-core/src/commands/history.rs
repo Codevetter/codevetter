@@ -194,7 +194,7 @@ fn finish_full_index(
         queries::sync_session_message_archive_fts(conn).map_err(|e| e.to_string())?;
 
     // Store the last indexed timestamp
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     let _ = queries::set_preference(conn, "last_indexed_at", &now);
 
     // v1.1.84: truncate the WAL after every index pass. Without this, writes
@@ -241,14 +241,16 @@ fn tail_live_transcript_sessions_inner(
             return Ok(TranscriptTailSummary {
                 sessions_tailed: 0,
                 messages_indexed: 0,
-                tailed_at: chrono::Utc::now().to_rfc3339(),
+                tailed_at: crate::timeutil::now_rfc3339(),
             });
         }
     };
-    let since = (chrono::Utc::now() - chrono::Duration::minutes(120)).to_rfc3339();
+    let since = crate::timeutil::format_rfc3339_utc(
+        jiff::Timestamp::now() - jiff::SignedDuration::from_mins(120),
+    );
     let sources =
         queries::list_live_session_sources(conn, &since, 16).map_err(|e| e.to_string())?;
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     let tick_started = std::time::Instant::now();
     let mut sessions_tailed = 0u64;
     let mut messages_indexed = 0u64;
@@ -303,7 +305,7 @@ fn tail_live_transcript_sessions_inner(
     let recent_codex_files = if discover_new_codex_sessions
         && tick_started.elapsed() < std::time::Duration::from_millis(LIVE_TRANSCRIPT_TICK_BUDGET_MS)
     {
-        recent_codex_session_files(conn, chrono::Duration::hours(48), 80)
+        recent_codex_session_files(conn, jiff::SignedDuration::from_hours(48), 80)
     } else {
         Vec::new()
     };
@@ -379,11 +381,11 @@ pub fn refresh_secondary_agents_with_conn(
             return Ok(TranscriptTailSummary {
                 sessions_tailed: 0,
                 messages_indexed: 0,
-                tailed_at: chrono::Utc::now().to_rfc3339(),
+                tailed_at: crate::timeutil::now_rfc3339(),
             });
         }
     };
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     let mut sessions_tailed = 0u64;
     let mut messages_indexed = 0u64;
 
@@ -458,7 +460,7 @@ fn session_fully_indexed(meta: &queries::SessionMeta, file_size: i64) -> bool {
 
 fn full_index_impl(conn: &rusqlite::Connection) -> Result<(u64, u64, u64), String> {
     let all_bases = resolve_all_claude_projects_dirs();
-    let index_started_at = chrono::Utc::now().to_rfc3339();
+    let index_started_at = crate::timeutil::now_rfc3339();
     let mut claude_run = ProductionAdapterRunStats::new(
         "claude-code",
         "claude-code",
@@ -507,7 +509,7 @@ fn full_index_impl(conn: &rusqlite::Connection) -> Result<(u64, u64, u64), Strin
                 .map_err(|e| e.to_string())?
                 .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
 
-            let now = chrono::Utc::now().to_rfc3339();
+            let now = crate::timeutil::now_rfc3339();
 
             queries::upsert_project(
                 conn,
@@ -682,7 +684,7 @@ fn full_index_impl(conn: &rusqlite::Connection) -> Result<(u64, u64, u64), Strin
             continue;
         }
 
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = crate::timeutil::now_rfc3339();
 
         // Resolve or create the project for this Codex session's cwd
         let project_id = queries::get_project_id_by_dir(conn, &codex_cwd)
@@ -813,7 +815,6 @@ pub async fn get_devin_usage_by_model(
     day_start: Option<String>,
     day_end: Option<String>,
 ) -> Result<Vec<queries::ModelUsage>, String> {
-    use chrono::{Duration, Local};
     let day_range = match (day_start, day_end) {
         (Some(s), Some(e)) if !s.trim().is_empty() && !e.trim().is_empty() => (Some(s), Some(e)),
         _ => (None, None),
@@ -822,8 +823,8 @@ pub async fn get_devin_usage_by_model(
         None
     } else {
         days.map(|d| {
-            (Local::now().date_naive() - Duration::days(d.max(1) - 1))
-                .format("%Y-%m-%d")
+            (crate::timeutil::local_date() - jiff::Span::new().days(d.max(1) - 1))
+                .strftime("%Y-%m-%d")
                 .to_string()
         })
     };
@@ -1894,7 +1895,11 @@ fn index_adapter_session_with_budget<A: SessionSourceAdapter>(
     let file_mtime = file_meta
         .as_ref()
         .and_then(|m| m.modified().ok())
-        .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339());
+        .and_then(|t| {
+            jiff::Timestamp::try_from(t)
+                .ok()
+                .map(crate::timeutil::format_rfc3339_utc)
+        });
 
     let existing =
         queries::get_session_by_jsonl_path(conn, &path_str).map_err(|e| e.to_string())?;
@@ -2309,15 +2314,15 @@ fn codex_session_files(conn: &rusqlite::Connection) -> Vec<std::path::PathBuf> {
 
 fn recent_codex_session_files(
     conn: &rusqlite::Connection,
-    max_age: chrono::Duration,
+    max_age: jiff::SignedDuration,
     limit: usize,
 ) -> Vec<std::path::PathBuf> {
-    let cutoff = chrono::Utc::now() - max_age;
+    let cutoff = jiff::Timestamp::now() - max_age;
     let mut files: Vec<(std::time::SystemTime, std::path::PathBuf)> = codex_session_files(conn)
         .into_iter()
         .filter_map(|path| {
             let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
-            let modified_utc = chrono::DateTime::<chrono::Utc>::from(modified);
+            let modified_utc = jiff::Timestamp::try_from(modified).ok()?;
             (modified_utc >= cutoff).then_some((modified, path))
         })
         .collect();
@@ -2559,15 +2564,15 @@ fn record_turn_local_day(
     turn_days: &mut std::collections::BTreeMap<i64, String>,
     turn_millis: i64,
 ) {
+    if turn_millis < 0 {
+        return;
+    }
     if let std::collections::btree_map::Entry::Vacant(entry) = turn_days.entry(turn_millis) {
-        if let Some(timestamp) = chrono::DateTime::<chrono::Utc>::from_timestamp(
-            turn_millis / 1000,
-            ((turn_millis % 1000) * 1_000_000) as u32,
-        ) {
+        if let Ok(timestamp) = jiff::Timestamp::from_millisecond(turn_millis) {
             entry.insert(
                 timestamp
-                    .with_timezone(&chrono::Local)
-                    .format("%Y-%m-%d")
+                    .to_zoned_datetime(jiff::tz::TimeZone::system())
+                    .strftime("%Y-%m-%d")
                     .to_string(),
             );
         }
@@ -2695,10 +2700,10 @@ fn parse_grok_session_dir(
             *day_counts.entry(day.clone()).or_insert(0) += 1;
         }
     } else if let Some(ts) = first_ts.as_deref() {
-        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(ts) {
+        if let Ok(dt) = crate::timeutil::parse_rfc3339(ts) {
             let day = dt
-                .with_timezone(&chrono::Local)
-                .format("%Y-%m-%d")
+                .to_zoned_datetime(jiff::tz::TimeZone::system())
+                .strftime("%Y-%m-%d")
                 .to_string();
             day_counts.insert(day, message_count.max(1));
         }
@@ -2782,7 +2787,7 @@ fn index_grok_sessions(conn: &rusqlite::Connection) -> Result<(u64, u64, u64), S
     if !base.exists() {
         return Ok((0, 0, 0));
     }
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     let (mut indexed, mut messages, mut skipped) = (0u64, 0u64, 0u64);
 
     let project_dirs = match std::fs::read_dir(&base) {
@@ -2841,7 +2846,11 @@ fn index_grok_sessions(conn: &rusqlite::Connection) -> Result<(u64, u64, u64), S
             let file_mtime = file_meta
                 .as_ref()
                 .and_then(|m| m.modified().ok())
-                .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339());
+                .and_then(|t| {
+                    jiff::Timestamp::try_from(t)
+                        .ok()
+                        .map(crate::timeutil::format_rfc3339_utc)
+                });
 
             let existing =
                 queries::get_session_by_jsonl_path(conn, &source_ref).map_err(|e| e.to_string())?;
@@ -3014,18 +3023,19 @@ fn index_devin_sessions_from_path(
         )
         .map_err(|e| format!("devin day query prepare failed: {e}"))?;
 
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     let mut indexed = 0u64;
     let mut messages = 0u64;
     let mut skipped = 0u64;
 
     for s in &sessions {
         let source_ref = format!("devin:{}", s.id);
-        let last_activity_rfc =
-            chrono::DateTime::<chrono::Utc>::from_timestamp(s.last_activity_at, 0)
-                .map(|dt| dt.to_rfc3339());
-        let created_rfc = chrono::DateTime::<chrono::Utc>::from_timestamp(s.created_at, 0)
-            .map(|dt| dt.to_rfc3339());
+        let last_activity_rfc = jiff::Timestamp::new(s.last_activity_at, 0)
+            .ok()
+            .map(crate::timeutil::format_rfc3339_utc);
+        let created_rfc = jiff::Timestamp::new(s.created_at, 0)
+            .ok()
+            .map(crate::timeutil::format_rfc3339_utc);
 
         // Per-session incremental skip: the devin session's last_activity_at is
         // stored as file_mtime, so an unchanged value + non-zero tokens means
@@ -3264,7 +3274,7 @@ fn index_cursor_agent_sessions(conn: &rusqlite::Connection) -> Result<(u64, u64,
     if !base.exists() {
         return Ok((0, 0, 0));
     }
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     let (mut indexed, mut messages, mut skipped) = (0u64, 0u64, 0u64);
 
     // All Cursor Agent sessions share one synthetic project — store.db has no
@@ -3305,7 +3315,11 @@ fn index_cursor_agent_sessions(conn: &rusqlite::Connection) -> Result<(u64, u64,
             let file_mtime = file_meta
                 .as_ref()
                 .and_then(|m| m.modified().ok())
-                .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339());
+                .and_then(|t| {
+                    jiff::Timestamp::try_from(t)
+                        .ok()
+                        .map(crate::timeutil::format_rfc3339_utc)
+                });
 
             let existing =
                 queries::get_session_by_jsonl_path(conn, &source_ref).map_err(|e| e.to_string())?;
@@ -3338,10 +3352,10 @@ fn index_cursor_agent_sessions(conn: &rusqlite::Connection) -> Result<(u64, u64,
             let mut day_counts: std::collections::BTreeMap<String, i64> =
                 std::collections::BTreeMap::new();
             if let Some(ts) = file_mtime.as_deref() {
-                if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(ts) {
+                if let Ok(dt) = crate::timeutil::parse_rfc3339(ts) {
                     let day = dt
-                        .with_timezone(&chrono::Local)
-                        .format("%Y-%m-%d")
+                        .to_zoned_datetime(jiff::tz::TimeZone::system())
+                        .strftime("%Y-%m-%d")
                         .to_string();
                     day_counts.insert(day, msg_count.max(1));
                 }
@@ -3398,7 +3412,7 @@ fn index_cursor_agent_sessions(conn: &rusqlite::Connection) -> Result<(u64, u64,
 
 fn index_cursor_sessions(conn: &rusqlite::Connection) -> Result<(u64, u64, u64), String> {
     let db_path = resolve_cursor_global_db();
-    let index_started_at = chrono::Utc::now().to_rfc3339();
+    let index_started_at = crate::timeutil::now_rfc3339();
     let mut cursor_run = ProductionAdapterRunStats::new(
         "cursor",
         "cursor",
@@ -3470,7 +3484,7 @@ fn index_cursor_sessions(conn: &rusqlite::Connection) -> Result<(u64, u64, u64),
         }
     };
 
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timeutil::now_rfc3339();
     let mut indexed_sessions = 0u64;
     let mut indexed_messages = 0u64;
     let mut skipped_sessions = 0u64;
@@ -3502,7 +3516,11 @@ fn index_cursor_sessions(conn: &rusqlite::Connection) -> Result<(u64, u64, u64),
         let composer_mtime: Option<String> = composer
             .get("lastUpdatedAt")
             .and_then(|v| v.as_i64())
-            .and_then(|ms| chrono::DateTime::from_timestamp_millis(ms).map(|dt| dt.to_rfc3339()));
+            .and_then(|ms| {
+                jiff::Timestamp::from_millisecond(ms)
+                    .ok()
+                    .map(crate::timeutil::format_rfc3339_utc)
+            });
 
         let session_id = format!("cursor-{}", composer_id);
         let composite_path = format!("{}#{}", db_path_str, session_id);
@@ -4178,12 +4196,12 @@ mod tests {
         let path = dir.join("live.jsonl");
         std::fs::write(&path, &events[..split]).unwrap();
         let conn = memory_conn_with_project();
-        parse_claude_session(&path, &conn, "project", &chrono::Utc::now().to_rfc3339()).unwrap();
+        parse_claude_session(&path, &conn, "project", &crate::timeutil::now_rfc3339()).unwrap();
         conn.execute(
             "UPDATE cc_sessions SET last_message = ?2 WHERE jsonl_path = ?1",
             params![
                 path.to_string_lossy().as_ref(),
-                chrono::Utc::now().to_rfc3339()
+                crate::timeutil::now_rfc3339()
             ],
         )
         .unwrap();
@@ -4726,10 +4744,11 @@ mod tests {
                 Ok(m) => m,
                 Err(_) => continue,
             };
-            let recomputed = meta
-                .modified()
-                .ok()
-                .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339());
+            let recomputed = meta.modified().ok().and_then(|t| {
+                jiff::Timestamp::try_from(t)
+                    .ok()
+                    .map(crate::timeutil::format_rfc3339_utc)
+            });
             checked += 1;
             if recomputed.as_deref() != Some(stored.as_str()) {
                 mismatch += 1;

@@ -52,8 +52,8 @@ impl McpHistoryFilter {
     }
 }
 
-fn parse_filter_time(value: &str) -> Result<chrono::DateTime<chrono::FixedOffset>, String> {
-    chrono::DateTime::parse_from_rfc3339(value)
+fn parse_filter_time(value: &str) -> Result<jiff::Timestamp, String> {
+    crate::timeutil::parse_rfc3339(value)
         .map_err(|_| "History filter dates must be RFC 3339 timestamps".to_string())
 }
 
@@ -148,7 +148,7 @@ pub(crate) fn validate_tool_arguments(
 
     if name == "qa_workspace_inspect" {
         if let Some(value) = arguments.get("fix_completed_at").and_then(Value::as_str) {
-            chrono::DateTime::parse_from_rfc3339(value)
+            crate::timeutil::parse_rfc3339(value)
                 .map_err(|_| "'fix_completed_at' must be an RFC3339 timestamp".to_string())?;
         }
     }

@@ -4,7 +4,6 @@ use crate::commands::secret_policy::{
 };
 use crate::commands::structural_graph::types::{stable_graph_id, GraphSourceAnchor, GraphTrust};
 use crate::DbState;
-use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -54,7 +53,7 @@ pub async fn import_history_evidence_export(
     let database = Arc::clone(&db.0);
     tokio::task::spawn_blocking(move || {
         let export = read_local_evidence_export(&file_path)?;
-        let refreshed_at = Utc::now().to_rfc3339();
+        let refreshed_at = crate::timeutil::now_rfc3339();
         let records = normalize_local_export(export)?;
         let mut connection = database
             .lock()
@@ -136,10 +135,10 @@ fn normalize_local_export(
                     record.event_kind
                 ));
             }
-            chrono::DateTime::parse_from_rfc3339(&record.observed_at)
+            crate::timeutil::parse_rfc3339(&record.observed_at)
                 .map_err(|error| format!("Evidence observed_at must be RFC3339: {error}"))?;
             if let Some(effective_at) = record.effective_at.as_deref() {
-                chrono::DateTime::parse_from_rfc3339(effective_at)
+                crate::timeutil::parse_rfc3339(effective_at)
                     .map_err(|error| format!("Evidence effective_at must be RFC3339: {error}"))?;
             }
             let source_record_id = format!("{source}:{}", record.id);
@@ -292,7 +291,7 @@ pub(crate) fn refresh_builtin_adapters(
     repo_path: &Path,
 ) -> Result<HistoryEvidenceRefreshResult, String> {
     let canonical = repo_path.to_string_lossy().to_string();
-    let refreshed_at = Utc::now().to_rfc3339();
+    let refreshed_at = crate::timeutil::now_rfc3339();
     let mut records = Vec::new();
     records.extend(collect_review_records(connection, &canonical)?);
     records.extend(collect_qa_records(connection, &canonical)?);
@@ -574,7 +573,7 @@ fn collect_session_records(
         let (id, mut observed_at, agent, message_count, branch) =
             row.map_err(|error| format!("Read local session adapter: {error}"))?;
         if observed_at.is_empty() {
-            observed_at = Utc::now().to_rfc3339();
+            observed_at = crate::timeutil::now_rfc3339();
         }
         Ok(HistoryEvidenceRecord {
             id: deterministic_evidence_id("agent-sessions", &id, Some(&observed_at)),

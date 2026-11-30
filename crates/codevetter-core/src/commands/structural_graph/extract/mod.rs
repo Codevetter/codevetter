@@ -13,7 +13,6 @@ use super::types::{
     BUNDLED_ENGINE_VERSION, STRUCTURAL_GRAPH_SCHEMA_VERSION,
 };
 use super::{analysis::analyze_graph, resolve::resolve_cross_file};
-use chrono::Utc;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};

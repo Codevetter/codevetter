@@ -12,7 +12,6 @@ use super::{
     },
 };
 use crate::DbState;
-use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -139,7 +138,7 @@ fn mutate_review_core(
         &input.generation_id,
         &input.rule_id,
     )?;
-    let created_at = Utc::now().to_rfc3339();
+    let created_at = crate::timeutil::now_rfc3339();
     let before = ensure_candidate_lifecycle(
         &transaction,
         &input.repository_id,
@@ -339,7 +338,7 @@ fn supersede_predecessor(
         &input.repository_id,
         &predecessor.stable_rule_identity,
     )?;
-    let created_at = Utc::now().to_rfc3339();
+    let created_at = crate::timeutil::now_rfc3339();
     let continuity_edge_id = append_explicit_supersession(
         transaction,
         ArchaeologyExplicitSupersession {

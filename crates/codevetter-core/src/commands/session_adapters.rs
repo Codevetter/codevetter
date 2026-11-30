@@ -418,11 +418,11 @@ fn codex_max_totals(left: Option<&CodexTokenTotals>, right: &CodexTokenTotals) -
 
 fn codex_local_day(timestamp: Option<&str>) -> Option<String> {
     timestamp
-        .and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok())
+        .and_then(|raw| crate::timeutil::parse_rfc3339(raw).ok())
         .map(|value| {
             value
-                .with_timezone(&chrono::Local)
-                .format("%Y-%m-%d")
+                .to_zoned_datetime(jiff::tz::TimeZone::system())
+                .strftime("%Y-%m-%d")
                 .to_string()
         })
 }
@@ -438,10 +438,10 @@ fn update_timestamp(summary: &mut RawSessionAdapterSummary, timestamp: Option<St
 
 fn record_day(summary: &mut RawSessionAdapterSummary, timestamp: Option<&str>) {
     if let Some(timestamp) = timestamp {
-        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(timestamp) {
+        if let Ok(dt) = crate::timeutil::parse_rfc3339(timestamp) {
             let day = dt
-                .with_timezone(&chrono::Local)
-                .format("%Y-%m-%d")
+                .to_zoned_datetime(jiff::tz::TimeZone::system())
+                .strftime("%Y-%m-%d")
                 .to_string();
             *summary.day_counts.entry(day).or_insert(0) += 1;
         }
@@ -459,8 +459,8 @@ fn value_string(value: Option<&Value>, key: &str) -> Option<String> {
 fn millis_to_rfc3339(value: Option<&Value>) -> Option<String> {
     value?
         .as_i64()
-        .and_then(chrono::DateTime::from_timestamp_millis)
-        .map(|dt| dt.to_rfc3339())
+        .and_then(|millis| jiff::Timestamp::from_millisecond(millis).ok())
+        .map(crate::timeutil::format_rfc3339_utc)
 }
 
 fn bounded_text(raw: impl Into<String>) -> Option<String> {
@@ -1385,8 +1385,8 @@ impl SessionSourceAdapter for CursorAdapter {
                 let timestamp = bubble.get("createdAt").and_then(|v| {
                     v.as_str().map(String::from).or_else(|| {
                         v.as_i64()
-                            .and_then(chrono::DateTime::from_timestamp_millis)
-                            .map(|dt| dt.to_rfc3339())
+                            .and_then(|millis| jiff::Timestamp::from_millisecond(millis).ok())
+                            .map(crate::timeutil::format_rfc3339_utc)
                     })
                 });
                 record_day(&mut summary, timestamp.as_deref());

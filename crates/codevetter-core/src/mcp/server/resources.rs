@@ -133,12 +133,9 @@ pub(super) fn resource(
     let mut resource = Resource::new(uri, name)
         .with_description("Bounded, redacted, local CodeVetter history resource")
         .with_mime_type(MIME_TYPE);
-    if let Some(timestamp) = last_modified
-        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
-        .map(|value| value.with_timezone(&chrono::Utc))
-    {
+    if let Some(timestamp) = last_modified.and_then(crate::timeutil::normalize_rfc3339_utc) {
         let mut annotations = Annotations::default().with_priority(0.5);
-        annotations.last_modified = Some(timestamp.to_rfc3339());
+        annotations.last_modified = Some(timestamp);
         resource = resource.with_annotations(annotations);
     }
     Ok(resource)
@@ -151,7 +148,7 @@ pub(super) fn latest_resource_time<'a>(
         .into_iter()
         .flatten()
         .filter_map(|value| {
-            chrono::DateTime::parse_from_rfc3339(value)
+            crate::timeutil::parse_rfc3339(value)
                 .ok()
                 .map(|parsed| (parsed, value))
         })

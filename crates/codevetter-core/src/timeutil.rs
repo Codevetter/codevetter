@@ -1,27 +1,137 @@
-//! Local-calendar → UTC window boundaries for SQL timestamp comparisons.
+//! Timestamp formats shared by receipts and local calendar boundaries.
 
-use chrono::{Local, NaiveDate, TimeZone, Utc};
+use jiff::civil::{Date, Time};
+use jiff::tz::{AmbiguousOffset, TimeZone};
+use jiff::Timestamp;
 
-/// Midnight at the start of `date` in the user's local timezone, expressed as
-/// a UTC `YYYY-MM-DDTHH:MM:SS` string.
-///
-/// Session timestamps are stored as UTC RFC3339 (`…T12:34:56.789Z`), so window
-/// cutoffs must be UTC instants to compare correctly. Formatting a *local*
-/// date with a literal `Z` suffix — the pattern this replaces — shifted every
-/// window by the UTC offset (5.5h early in IST). Second-precision output still
-/// compares lexically against the stored millisecond timestamps.
-pub fn local_day_start_utc(date: NaiveDate) -> String {
-    Local
-        .from_local_datetime(&date.and_hms_opt(0, 0, 0).expect("midnight is valid"))
-        .earliest()
-        .map(|dt| {
-            dt.with_timezone(&Utc)
-                .format("%Y-%m-%dT%H:%M:%S")
-                .to_string()
-        })
-        // Unreachable in practice (midnight never lands in a DST gap for
-        // supported zones) — fall back to the naive boundary.
-        .unwrap_or_else(|| format!("{}T00:00:00", date.format("%Y-%m-%d")))
+pub fn now_rfc3339() -> String {
+    format_rfc3339_utc(Timestamp::now())
+}
+
+pub fn format_rfc3339_utc(timestamp: Timestamp) -> String {
+    // Preserve the existing UTC offset spelling and 0/3/6/9 fractional digits
+    // used by stored receipts. Jiff's default Display uses Z and trims zeros.
+    let utc = TimeZone::UTC.to_datetime(timestamp);
+    let nanos = utc.subsec_nanosecond();
+    let prefix = utc.strftime("%Y-%m-%dT%H:%M:%S");
+    match nanos {
+        0 => format!("{prefix}+00:00"),
+        n if n % 1_000_000 == 0 => format!("{prefix}.{:03}+00:00", n / 1_000_000),
+        n if n % 1_000 == 0 => format!("{prefix}.{:06}+00:00", n / 1_000),
+        n => format!("{prefix}.{n:09}+00:00"),
+    }
+}
+
+pub fn parse_rfc3339(value: &str) -> Result<Timestamp, String> {
+    // A Jiff timestamp also accepts forms such as date-only offsets,
+    // omitted seconds and timezone annotations. Receipts require second
+    // precision and a complete RFC 3339 offset.
+    let bytes = value.as_bytes();
+    let has_date_time = matches!(
+        bytes,
+        [
+            _,
+            _,
+            _,
+            _,
+            b'-',
+            _,
+            _,
+            b'-',
+            _,
+            _,
+            b'T' | b't' | b' ',
+            _,
+            _,
+            b':',
+            _,
+            _,
+            b':',
+            _,
+            _,
+            ..
+        ]
+    );
+    let tail = bytes.get(19..).unwrap_or_default();
+    let offset = if let [b'.', fraction @ ..] = tail {
+        let digits = fraction
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        if digits == 0 {
+            return Err("RFC 3339 fractional seconds require digits".into());
+        }
+        &fraction[digits..]
+    } else {
+        tail
+    };
+    let has_offset = matches!(
+        offset,
+        [b'Z' | b'z']
+            | [
+                b'+' | b'-',
+                b'0'..=b'9',
+                b'0'..=b'9',
+                b':',
+                b'0'..=b'9',
+                b'0'..=b'9'
+            ]
+    );
+    if !has_date_time || !has_offset {
+        return Err("Expected an RFC 3339 timestamp with seconds and offset".into());
+    }
+    value
+        .parse::<Timestamp>()
+        .map_err(|error| error.to_string())
+}
+
+pub fn normalize_rfc3339_utc(value: &str) -> Option<String> {
+    let timestamp = parse_rfc3339(value).ok()?;
+    let mut utc = format_rfc3339_utc(timestamp);
+    // Jiff maps a leap second to the preceding second. Keep the leap second
+    // in MCP resource annotations whose wire representation already used it.
+    if value.as_bytes().get(17..19) == Some(b"60") {
+        utc.replace_range(17..19, "60");
+    }
+    Some(utc)
+}
+
+pub fn unix_seconds(timestamp: Timestamp) -> i64 {
+    timestamp.as_second() - i64::from(timestamp.subsec_nanosecond() < 0)
+}
+
+pub fn unix_millis(timestamp: Timestamp) -> i64 {
+    timestamp.as_millisecond() - i64::from(timestamp.subsec_nanosecond() % 1_000_000 < 0)
+}
+
+pub fn local_date() -> Date {
+    TimeZone::system().to_datetime(Timestamp::now()).date()
+}
+
+/// The local midnight expressed as a UTC, second-precision SQL boundary.
+pub fn local_day_start_utc(date: Date) -> String {
+    day_start_utc(date, &TimeZone::system())
+}
+
+fn day_start_utc(date: Date, zone: &TimeZone) -> String {
+    let midnight = date.at(0, 0, 0, 0);
+    let local = zone.to_ambiguous_timestamp(midnight);
+    if !matches!(local.offset(), AmbiguousOffset::Gap { .. }) {
+        if let Ok(timestamp) = local.earlier() {
+            return TimeZone::UTC
+                .to_datetime(timestamp)
+                .strftime("%Y-%m-%dT%H:%M:%S")
+                .to_string();
+        }
+    }
+    // Preserve the existing fallback when local midnight does not exist.
+    format!("{date}T00:00:00")
+}
+
+pub fn unambiguous_day_start_rfc3339(date: Date, zone: &TimeZone) -> Option<String> {
+    let local = zone.to_ambiguous_zoned_datetime(date.to_datetime(Time::MIN));
+    let midnight = local.unambiguous().ok()?;
+    Some(midnight.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string())
 }
 
 #[cfg(test)]
@@ -29,14 +139,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn boundary_is_a_utc_instant_offset_from_local_midnight() {
-        let date = NaiveDate::from_ymd_opt(2026, 6, 29).unwrap();
-        let boundary = local_day_start_utc(date);
-        // The boundary parses back to exactly local midnight of that date.
-        let parsed = chrono::NaiveDateTime::parse_from_str(&boundary, "%Y-%m-%dT%H:%M:%S")
-            .expect("boundary parses");
-        let local = Utc.from_utc_datetime(&parsed).with_timezone(&Local);
-        assert_eq!(local.date_naive(), date);
-        assert_eq!(local.time(), chrono::NaiveTime::MIN);
+    fn receipt_times_preserve_utc_and_fractional_format() {
+        for (input, expected) in [
+            ("2026-06-29T08:30:00+05:30", "2026-06-29T03:00:00+00:00"),
+            ("1969-12-31T23:59:59.5Z", "1969-12-31T23:59:59.500+00:00"),
+            (
+                "2026-06-29T03:00:00.123456Z",
+                "2026-06-29T03:00:00.123456+00:00",
+            ),
+            (
+                "2026-06-29T03:00:00.123456789Z",
+                "2026-06-29T03:00:00.123456789+00:00",
+            ),
+            ("2016-12-31T23:59:60Z", "2016-12-31T23:59:60+00:00"),
+        ] {
+            assert_eq!(normalize_rfc3339_utc(input).as_deref(), Some(expected));
+        }
+        for invalid in [
+            "2026-06-29T03:00Z",
+            "2026-06-29T03:00:00",
+            "2026-06-29T03:00:00+00",
+            "2026-06-29T03:00:00Z[UTC]",
+        ] {
+            assert!(parse_rfc3339(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn local_day_windows_keep_gap_fallback_and_earliest_fold() {
+        for (zone, date, expected) in [
+            ("Asia/Kolkata", "2026-06-29", "2026-06-28T18:30:00"),
+            ("America/Havana", "2026-03-08", "2026-03-08T00:00:00"),
+            ("America/Havana", "2026-11-01", "2026-11-01T04:00:00"),
+            ("Pacific/Apia", "2011-12-30", "2011-12-30T00:00:00"),
+        ] {
+            let zone = TimeZone::get(zone).unwrap();
+            assert_eq!(day_start_utc(date.parse().unwrap(), &zone), expected);
+        }
+    }
+
+    #[test]
+    fn unix_values_round_down_before_the_epoch() {
+        let instant = parse_rfc3339("1969-12-31T23:59:59.999999999Z").unwrap();
+        assert_eq!(unix_seconds(instant), -1);
+        assert_eq!(unix_millis(instant), -1);
     }
 }

@@ -232,7 +232,7 @@ fn validate_differential_status(
                 )
             })
         || !valid_reason_codes(&summary.reason_codes)
-        || chrono::DateTime::parse_from_rfc3339(&summary.updated_at).is_err()
+        || crate::timeutil::parse_rfc3339(&summary.updated_at).is_err()
     {
         return Err("Repository verifier returned invalid differential status data".into());
     }
@@ -852,7 +852,7 @@ fn validate_runtime_health(runtime: &WarmOwnedRuntimeHealth) -> Result<(), Strin
             .signal
             .as_deref()
             .is_some_and(|signal| !valid_bounded_text(signal))
-            || chrono::DateTime::parse_from_rfc3339(&exit.at).is_err()
+            || crate::timeutil::parse_rfc3339(&exit.at).is_err()
         {
             return Err("Repository verifier returned invalid runtime exit health".into());
         }
@@ -876,7 +876,7 @@ fn parse_health(value: Value, expected_repo_root: &Path) -> Result<WarmDaemonHea
             .is_some_and(|duration| !(0.0..=300_000.0).contains(&duration))
         || health.active_run_ids.len() > 32
         || health.active_run_ids.iter().any(|run_id| !valid_id(run_id))
-        || chrono::DateTime::parse_from_rfc3339(&health.checked_at).is_err()
+        || crate::timeutil::parse_rfc3339(&health.checked_at).is_err()
     {
         return Err("Repository verifier daemon health contract is invalid".into());
     }
