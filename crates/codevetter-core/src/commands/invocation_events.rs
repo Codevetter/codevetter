@@ -43,6 +43,7 @@ pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
 const ASSESSMENT_SCHEMA: &str = "codevetter.skill-usefulness/v1";
 const MAX_METADATA_BYTES: usize = 16 * 1024;
 const MAX_RECEIPT_BYTES: usize = 2 * 1024 * 1024;
+const MAX_PATH_BYTES: usize = 4096;
 
 /// A recorder session, not a provider conversation. No transcript is required.
 pub struct InvocationSession {
@@ -162,6 +163,8 @@ struct Metadata {
     finished_at: Option<String>,
     #[serde(default)]
     duration_ms: Option<u64>,
+    #[serde(default)]
+    limitation: Option<String>,
     #[serde(default)]
     context_capture_ms: Option<u64>,
     state: String,
@@ -394,6 +397,7 @@ fn parse_metadata(value: &Value) -> Option<Metadata> {
         || !SUPPORTED_COMMANDS.contains(&record.command.as_str())
         || !SUPPORTED_STATES.contains(&record.state.as_str())
         || record.repo_path.is_empty()
+        || record.repo_path.len() > MAX_PATH_BYTES
         || timestamp(&record.started_at).is_none()
         || record
             .finished_at
@@ -575,6 +579,15 @@ fn project_event(
     usefulness: Option<UsefulnessObservation>,
     unreadable_assessments: usize,
 ) -> InvocationEvent {
+    let duration_ms = if record.duration_ms == Some(0)
+        && record.state == "unavailable"
+        && record.cli_exit_code.is_none()
+        && record.limitation.as_deref() == Some("CodeVetter CLI is not installed or executable.")
+    {
+        None
+    } else {
+        record.duration_ms
+    };
     InvocationEvent {
         source_schema_version: record.schema_version,
         invocation_id: record.invocation_id,
@@ -593,12 +606,14 @@ fn project_event(
         provider: record.provider,
         started_at: record.started_at,
         finished_at: record.finished_at,
-        duration_ms: record.duration_ms,
+        duration_ms,
         context_capture_ms: record.context_capture_ms,
         state: record.state,
         exit_code: record.exit_code,
         cli_exit_code: record.cli_exit_code,
-        receipt_path: record.receipt_path,
+        receipt_path: record
+            .receipt_path
+            .filter(|path| path.len() <= MAX_PATH_BYTES),
         receipt_sha256: record.receipt_sha256,
         receipt_schema_version: record.receipt_schema_version,
         receipt_integrity: integrity,

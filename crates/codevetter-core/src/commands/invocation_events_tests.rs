@@ -101,6 +101,19 @@ fn missing_values_stay_null_and_observed_zero_stays_zero() {
 }
 
 #[test]
+fn historical_missing_executable_has_no_supervised_runtime() {
+    let mut missing = session(1);
+    missing.invocation["state"] = json!("unavailable");
+    missing.invocation["duration_ms"] = json!(0);
+    missing.invocation["exit_code"] = json!(127);
+    missing.invocation["limitation"] = json!("CodeVetter CLI is not installed or executable.");
+    let report = project(&[missing]);
+    assert_eq!(report.invocations[0].duration_ms, None);
+    assert_eq!(report.activity.timed_invocations, 0);
+    assert_eq!(report.activity.by_state["unavailable"], 1);
+}
+
+#[test]
 fn orders_by_instant_then_identity_not_input_order_or_offset_spelling() {
     let mut oldest = session(9);
     oldest.invocation["started_at"] = json!("2026-10-02T13:00:00+02:00");

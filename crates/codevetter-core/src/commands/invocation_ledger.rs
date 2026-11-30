@@ -12,12 +12,36 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-const MAX_SESSIONS: usize = 20_000;
 const MAX_ASSESSMENTS: usize = 100;
 const MAX_METADATA: usize = 16 * 1024;
 const MAX_RECEIPT: usize = 2 * 1024 * 1024;
-const MAX_TOTAL_BYTES: usize = 512 * 1024 * 1024;
 const MAX_ISSUE_DETAILS: usize = 200;
+
+struct ReadBudget {
+    sessions: usize,
+    metadata_bytes: usize,
+    receipt_bytes: usize,
+    assessment_bytes: usize,
+    assessment_files: usize,
+}
+
+const LOCAL_BUDGET: ReadBudget = ReadBudget {
+    sessions: 20_000,
+    metadata_bytes: 96 * 1024 * 1024,
+    receipt_bytes: 512 * 1024 * 1024,
+    assessment_bytes: 32 * 1024 * 1024,
+    assessment_files: 30_000,
+};
+
+// A server request shares a worker pool. Keep it within the original ledger
+// entry and byte limits and bound small assessment-file opens separately.
+const MCP_BUDGET: ReadBudget = ReadBudget {
+    sessions: 1_000,
+    metadata_bytes: 4 * 1024 * 1024,
+    receipt_bytes: 24 * 1024 * 1024,
+    assessment_bytes: 4 * 1024 * 1024,
+    assessment_files: 2_000,
+};
 
 #[derive(Debug, Clone)]
 pub struct InvocationLedgerSource {
@@ -32,8 +56,12 @@ pub struct InvocationLedgerReceipt {
     pub evidence_origin: String,
     /// Fixed error codes only: no stderr, argument values, or file contents.
     pub ingestion_issues: Vec<IngestionIssue>,
+    #[serde(default)]
+    pub ingestion_issue_count: usize,
     /// Failures whose repository cannot be identified, separate from scoped issues.
     pub unattributed_ingestion_issues: Vec<IngestionIssue>,
+    #[serde(default)]
+    pub unattributed_ingestion_issue_count: usize,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -130,14 +158,34 @@ pub fn read_invocation_ledger(
     offset: usize,
     limit: usize,
 ) -> Result<InvocationLedgerReceipt, String> {
+    read_ledger(source, filter, offset, limit, LOCAL_BUDGET)
+}
+
+pub(crate) fn read_mcp_invocation_ledger(
+    source: &InvocationLedgerSource,
+    filter: &InvocationFilter,
+    offset: usize,
+    limit: usize,
+) -> Result<InvocationLedgerReceipt, String> {
+    read_ledger(source, filter, offset, limit, MCP_BUDGET)
+}
+
+fn read_ledger(
+    source: &InvocationLedgerSource,
+    filter: &InvocationFilter,
+    offset: usize,
+    limit: usize,
+    mut budget: ReadBudget,
+) -> Result<InvocationLedgerReceipt, String> {
     // Reject invalid requests before any filesystem access.
     let mut projection = InvocationProjection::new(filter, offset, limit)?;
     let root = directory(&source.path)?;
-    let mut budget = MAX_TOTAL_BYTES;
     let mut issues = Vec::new();
     let mut unattributed_issues = Vec::new();
-    let mut omitted_issue_details = 0;
-    for name in names(&root, MAX_SESSIONS)? {
+    let mut issue_count = 0;
+    let mut unattributed_issue_count = 0;
+    let mut verification_limited = false;
+    for name in names(&root, budget.sessions)? {
         let mut session_issues = Vec::new();
         let id = canonical_id(&name);
         let mut session = InvocationSession {
@@ -150,7 +198,8 @@ pub fn read_invocation_ledger(
             .ok_or("invalid_session_identity")
             .and_then(|id| {
                 let dir = child(&root, id, true).map_err(|_| "unsafe_session_directory")?;
-                session.invocation = json_file(&dir, "invocation.json", &mut budget)?;
+                session.invocation =
+                    json_file(&dir, "invocation.json", &mut budget.metadata_bytes)?;
                 if filter
                     .repo_path
                     .as_deref()
@@ -171,6 +220,9 @@ pub fn read_invocation_ledger(
                     }
                     return Err("session_identity_mismatch");
                 }
+                if !matches_metadata_filters(&session.invocation, filter) {
+                    return Ok(());
+                }
                 // Fixed filename, never the recorded receipt_path. Missing captures
                 // are normal for failed launches; declared captures are unavailable.
                 if !session
@@ -179,20 +231,46 @@ pub fn read_invocation_ledger(
                     .unwrap_or(&Value::Null)
                     .is_null()
                 {
-                    match bytes(&dir, "receipt.json", MAX_RECEIPT, &mut budget) {
+                    match bytes(&dir, "receipt.json", MAX_RECEIPT, &mut budget.receipt_bytes) {
                         Ok(raw) => session.receipt_bytes = Some(raw),
+                        Err("byte_budget_exceeded") => {
+                            verification_limited = true;
+                            session_issues
+                                .push(issue(Some(id.clone()), "receipt_scan_budget_exceeded"));
+                        }
                         Err(code) => session_issues.push(issue(Some(id.clone()), code)),
                     }
                 }
                 match child(&dir, "assessments", true) {
+                    Ok(_) if budget.assessment_files == 0 || budget.assessment_bytes == 0 => {
+                        verification_limited = true;
+                        session.assessments.push(Value::Null);
+                        session_issues
+                            .push(issue(Some(id.clone()), "assessment_scan_budget_exceeded"));
+                    }
                     Ok(assessments) => {
                         for name in names(&assessments, MAX_ASSESSMENTS)
                             .map_err(|_| "assessment_scan_limit_or_error")?
                         {
+                            if budget.assessment_files == 0 {
+                                verification_limited = true;
+                                session.assessments.clear();
+                                session.assessments.push(Value::Null);
+                                session_issues.push(issue(
+                                    Some(id.clone()),
+                                    "assessment_scan_budget_exceeded",
+                                ));
+                                break;
+                            }
+                            budget.assessment_files -= 1;
                             let value = canonical_id(name.strip_suffix(".json").unwrap_or(""))
                                 .ok_or("invalid_assessment_identity")
                                 .and_then(|assessment_id| {
-                                    let value = json_file(&assessments, &name, &mut budget)?;
+                                    let value = json_file(
+                                        &assessments,
+                                        &name,
+                                        &mut budget.assessment_bytes,
+                                    )?;
                                     if value.get("assessment_id").and_then(Value::as_str)
                                         != Some(&assessment_id)
                                     {
@@ -202,6 +280,16 @@ pub fn read_invocation_ledger(
                                 });
                             match value {
                                 Ok(value) => session.assessments.push(value),
+                                Err("byte_budget_exceeded") => {
+                                    verification_limited = true;
+                                    session.assessments.clear();
+                                    session.assessments.push(Value::Null);
+                                    session_issues.push(issue(
+                                        Some(id.clone()),
+                                        "assessment_scan_budget_exceeded",
+                                    ));
+                                    break;
+                                }
                                 Err(code) => {
                                     session.assessments.push(Value::Null);
                                     session_issues.push(issue(Some(id.clone()), code));
@@ -225,7 +313,7 @@ pub fn read_invocation_ledger(
             }
             session_issues.push(issue(id, code));
         }
-        if budget == 0 {
+        if budget.metadata_bytes == 0 {
             return Err("invocation_ledger_byte_budget_exceeded".into());
         }
         if let Some(repo) = filter.repo_path.as_deref() {
@@ -241,7 +329,7 @@ pub fn read_invocation_ledger(
                     retain_issues(
                         &mut unattributed_issues,
                         session_issues,
-                        &mut omitted_issue_details,
+                        &mut unattributed_issue_count,
                     );
                     projection.push(&session, false);
                     continue;
@@ -249,13 +337,20 @@ pub fn read_invocation_ledger(
                 _ => {}
             }
         }
-        retain_issues(&mut issues, session_issues, &mut omitted_issue_details);
+        retain_issues(&mut issues, session_issues, &mut issue_count);
         // Each valid directory name is unique and is checked against its
         // metadata above. Drop the receipt bytes before opening the next one.
         projection.push(&session, false);
     }
     let mut projection = projection.finish();
     projection.limitations.push("Explicit local ledger only; recorded receipt paths are informational. Concurrent recordings are a read snapshot, not a transaction. Hash-bound receipts and agent observations do not establish independent benefit.".into());
+    if verification_limited {
+        projection.limitations.push(
+            "Receipt or assessment verification reached the scan budget. Affected evidence is unavailable and observation totals and filters can be incomplete.".into()
+        );
+    }
+    let omitted_issue_details =
+        (issue_count - issues.len()) + (unattributed_issue_count - unattributed_issues.len());
     if omitted_issue_details > 0 {
         projection.limitations.push(format!(
             "{omitted_issue_details} ingestion issue details were omitted after reaching the display limit."
@@ -270,18 +365,28 @@ pub fn read_invocation_ledger(
         }
         .into(),
         ingestion_issues: issues,
+        ingestion_issue_count: issue_count,
         unattributed_ingestion_issues: unattributed_issues,
+        unattributed_ingestion_issue_count: unattributed_issue_count,
     })
 }
 
-fn retain_issues(
-    output: &mut Vec<IngestionIssue>,
-    issues: Vec<IngestionIssue>,
-    omitted: &mut usize,
-) {
+fn retain_issues(output: &mut Vec<IngestionIssue>, issues: Vec<IngestionIssue>, total: &mut usize) {
     let available = MAX_ISSUE_DETAILS.saturating_sub(output.len());
-    *omitted += issues.len().saturating_sub(available);
+    *total += issues.len();
     output.extend(issues.into_iter().take(available));
+}
+
+fn matches_metadata_filters(record: &Value, filter: &InvocationFilter) -> bool {
+    [
+        ("task_id", filter.task_id.as_deref()),
+        ("skill", filter.skill.as_deref()),
+        ("state", filter.state.as_deref()),
+    ]
+    .into_iter()
+    .all(|(field, expected)| {
+        expected.is_none_or(|expected| record[field].as_str() == Some(expected))
+    })
 }
 
 fn issue(invocation_id: Option<String>, code: &str) -> IngestionIssue {

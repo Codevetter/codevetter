@@ -175,6 +175,82 @@ fn large_ledger_keeps_all_attempts_and_totals_across_pages() {
 }
 
 #[test]
+fn receipt_budget_keeps_history_and_skips_captures_for_other_tasks() {
+    let root = fixture_directory();
+    captured(root.path(), 1);
+    let second = captured(root.path(), 2);
+    let metadata_path = second.join("invocation.json");
+    let mut record: Value =
+        serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
+    record["task_id"] = json!(id(91));
+    std::fs::write(&metadata_path, serde_json::to_vec(&record).unwrap()).unwrap();
+    let bytes_per_receipt = std::fs::metadata(second.join("receipt.json"))
+        .unwrap()
+        .len() as usize;
+    let budget = || ReadBudget {
+        receipt_bytes: bytes_per_receipt + 1,
+        ..LOCAL_BUDGET
+    };
+    let all = read_ledger(
+        &source(root.path()),
+        &InvocationFilter::default(),
+        0,
+        2,
+        budget(),
+    )
+    .unwrap();
+    assert_eq!(all.projection.total, 2);
+    assert_eq!(
+        all.projection.invocations[0].receipt_integrity,
+        ReceiptIntegrity::Unavailable
+    );
+    assert_eq!(
+        all.projection.invocations[1].receipt_integrity,
+        ReceiptIntegrity::HashMatched
+    );
+    assert!(all
+        .projection
+        .limitations
+        .iter()
+        .any(|text| text.contains("reached the scan budget")));
+    let selected = read_ledger(
+        &source(root.path()),
+        &InvocationFilter {
+            task_id: Some(id(91)),
+            ..Default::default()
+        },
+        0,
+        1,
+        budget(),
+    )
+    .unwrap();
+    assert_eq!(selected.projection.total, 1);
+    assert_eq!(
+        selected.projection.invocations[0].receipt_integrity,
+        ReceiptIntegrity::HashMatched
+    );
+    assert_eq!(selected.ingestion_issue_count, 0);
+}
+
+#[test]
+fn capped_diagnostics_keep_exact_issue_count() {
+    let root = fixture_directory();
+    for n in 1..=MAX_ISSUE_DETAILS + 1 {
+        let mut value = record(n, "completed");
+        value["receipt_path"] = json!("/missing");
+        write(root.path(), n, &value);
+    }
+    let result = read(root.path());
+    assert_eq!(result.ingestion_issues.len(), MAX_ISSUE_DETAILS);
+    assert_eq!(result.ingestion_issue_count, MAX_ISSUE_DETAILS + 1);
+    assert!(result
+        .projection
+        .limitations
+        .iter()
+        .any(|text| text.contains("1 ingestion issue")));
+}
+
+#[test]
 fn receipts_are_fixed_filename_hash_bound_and_malformed_assessments_fail_closed() {
     use sha2::{Digest, Sha256};
     let root = fixture_directory();
