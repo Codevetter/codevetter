@@ -198,17 +198,19 @@ struct TestingExecutionView: View {
       if let plan {
         Text("Commit \(plan.source.headSha.prefix(12))")
           .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
-        if let test = plan.correctnessTarget {
-          Text(test.target).font(.system(size: 11, design: .monospaced))
-            .lineLimit(2).truncationMode(.middle)
+        if tests == nil {
+          if let test = plan.correctnessTarget {
+            Text(test.target).font(.system(size: 11, design: .monospaced))
+              .lineLimit(2).truncationMode(.middle)
+          }
+          ForEach(Array((plan.independentCorrectnessTargets ?? []).enumerated()), id: \.offset) { _, test in
+            Label("Base test · \(test.target.target)", systemImage: "point.bottomleft.forward.to.point.topright.scurvepath")
+              .font(.system(size: 10, design: .monospaced))
+              .lineLimit(2).truncationMode(.middle)
+          }
         }
         if let reason = plan.correctnessSelection?.candidate?.reason {
-          Text(reason).font(.system(size: 11)).foregroundStyle(.secondary)
-        }
-        ForEach(Array((plan.independentCorrectnessTargets ?? []).enumerated()), id: \.offset) { _, test in
-          Label("Base test · \(test.target.target)", systemImage: "point.bottomleft.forward.to.point.topright.scurvepath")
-            .font(.system(size: 10, design: .monospaced))
-            .lineLimit(2).truncationMode(.middle)
+          Text("Selection · \(reason)").font(.system(size: 11)).foregroundStyle(.secondary)
         }
         if let limitation = plan.limitations.first {
           Text(limitation).font(.system(size: 11)).foregroundStyle(.secondary)

@@ -1709,7 +1709,7 @@ async fn run_runtime(
     }
     arguments.push("--json".into());
 
-    let mut command = Command::new("node");
+    let mut command = Command::new(super::trex_preview::runtime_executable("node"));
     command
         .args(arguments)
         .current_dir(repo_path)

@@ -1090,6 +1090,23 @@ pub(super) struct BoundedCommandOutput {
     pub stdout: String,
 }
 
+// Finder starts desktop applications with a smaller PATH than a login shell.
+pub(super) fn runtime_executable(program: &str) -> std::path::PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        let inherited = std::env::var_os("PATH").unwrap_or_default();
+        if let Some(executable) = std::env::split_paths(&inherited)
+            .filter(|path| path.is_absolute())
+            .chain(["/opt/homebrew/bin".into(), "/usr/local/bin".into()])
+            .map(|path| path.join(program))
+            .find(|path| path.is_file())
+        {
+            return executable;
+        }
+    }
+    program.into()
+}
+
 pub(super) async fn run_bounded_command(
     program: &str,
     args: &[&str],
@@ -1100,18 +1117,7 @@ pub(super) async fn run_bounded_command(
             std::path::Path::new(cwd),
         ))
     } else {
-        let executable = if program == "gh" && cfg!(target_os = "macos") {
-            let inherited = std::env::var_os("PATH").unwrap_or_default();
-            std::env::split_paths(&inherited)
-                .filter(|path| path.is_absolute())
-                .chain(["/opt/homebrew/bin".into(), "/usr/local/bin".into()])
-                .map(|path| path.join("gh"))
-                .find(|path| path.is_file())
-                .unwrap_or_else(|| program.into())
-        } else {
-            program.into()
-        };
-        Command::new(executable)
+        Command::new(runtime_executable(program))
     };
     let child = command
         .args(args)
