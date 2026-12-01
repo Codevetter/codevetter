@@ -1,3 +1,4 @@
 {
-  "workflow": "ci.yml"
+  "workflow": "ci.yml",
+  "dispatch_workflow": "codevetter-tests.yml"
 }

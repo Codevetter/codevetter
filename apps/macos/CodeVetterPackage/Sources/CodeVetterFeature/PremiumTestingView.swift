@@ -137,9 +137,9 @@ struct PremiumTestingView: View {
               label: model.testingChangeKind == .range ? "EXACT RANGE" : "PULL REQUEST",
               icon: "arrow.triangle.branch",
               placeholder: changePlaceholder,
-              text: $model.testingChange
+              text: $model.testingChange,
+              inputIdentifier: "testing-change-input"
             )
-            .accessibilityIdentifier("testing-change-input")
           }
 
           let context = TestingExecutionContext(

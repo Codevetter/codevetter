@@ -1975,7 +1975,7 @@ public final class CodeVetterProcessRunner: @unchecked Sendable {
     let receipt = try JSONDecoder().decode(GitHubCIReceipt.self, from: Data(execution.stdoutString.utf8))
     guard receipt.schemaVersion == "codevetter.github-ci/v1",
       receipt.repoPath == URL(fileURLWithPath: repositoryPath).resolvingSymlinksInPath().path,
-      receipt.runs.allSatisfy({ $0.headSHA == receipt.source.headSha }),
+      receipt.runs.allSatisfy({ $0.evidenceHead == receipt.source.headSha }),
       action.expectedHead == nil || action.expectedHead == receipt.source.headSha
     else {
       throw VerificationRunnerError.invalidReceipt("GitHub CI receipt did not match the selected revision.")

@@ -21,13 +21,13 @@ fn git(repo: &Path, args: &[&str]) -> String {
 }
 
 #[test]
-fn dispatch_binds_ref_and_action_readback_to_the_selected_commit() {
+fn dispatch_uses_default_branch_and_retry_requires_the_selected_pull_request() {
     let fixture = tempfile::tempdir().unwrap();
     let repo = fixture.path().join("repo");
     let bin = fixture.path().join("bin");
     fs::create_dir(&repo).unwrap();
     fs::create_dir(&bin).unwrap();
-    git(&repo, &["init", "-q", "-b", "test-branch"]);
+    git(&repo, &["init", "-q", "-b", "candidate-branch"]);
     git(&repo, &["config", "user.name", "Fixture"]);
     git(&repo, &["config", "user.email", "fixture@example.invalid"]);
     git(&repo, &["config", "commit.gpgsign", "false"]);
@@ -51,21 +51,26 @@ fn dispatch_binds_ref_and_action_readback_to_the_selected_commit() {
         &gh,
         r#"#!/bin/sh
 case "$*" in
-  */contents/.github/codevetter-ci.json*) printf '%s' '{"workflow":"ci.yml"}' ;;
-  */contents/.github/workflows/ci.yml?ref=*)
-    printf '{"sha":"%s"}' "${FIXTURE_WORKFLOW:-approved}" ;;
-  */contents/.github/workflows/ci.yml*) printf '%s' '{"sha":"approved"}' ;;
-  */git/ref/heads/test-branch) printf '{"object":{"sha":"%s"}}' "${FIXTURE_BRANCH:-$FIXTURE_HEAD}" ;;
-  *"POST repos/example/project/actions/workflows/ci.yml/dispatches "*)
+  *"POST repos/example/project/actions/workflows/tests.yml/dispatches -f ref=main -f inputs[expected_head_sha]=$FIXTURE_HEAD "*)
     printf '%s\n' dispatched >> "$FIXTURE_WRITES"
     printf '%s' '{"workflow_run_id":73}' ;;
-  *"POST repos/example/project/actions/runs/73/rerun-failed-jobs")
+  *"POST repos/example/project/actions/runs/74/rerun-failed-jobs")
     printf '%s\n' retried >> "$FIXTURE_WRITES" ;;
+  */contents/.github/codevetter-ci.json)
+    printf '%s' '{"workflow":"ci.yml","dispatch_workflow":"tests.yml"}' ;;
+  */contents/.github/workflows/ci.yml?ref=*)
+    printf '{"sha":"%s"}' "${FIXTURE_WORKFLOW:-approved}" ;;
+  */contents/.github/workflows/ci.yml) printf '%s' '{"sha":"approved"}' ;;
+  *" repos/example/project") printf '%s' '{"default_branch":"main"}' ;;
+  */commits/*) printf '{"sha":"%s"}' "${FIXTURE_REMOTE_SHA:-$FIXTURE_HEAD}" ;;
   */pulls/1) printf '{"base":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"head":{"sha":"%s"},"commits":99999,"changed_files":99999}' "$FIXTURE_HEAD" ;;
+  */actions/workflows/tests.yml/runs?*) printf '%s' '{"workflow_runs":[]}' ;;
   */actions/runs?head_sha=*) printf '%s' '{"workflow_runs":[]}' ;;
-  */actions/runs/73/jobs*) printf '%s' '{"jobs":[]}' ;;
+  */actions/runs/*/jobs*) printf '%s' '{"jobs":[]}' ;;
   */actions/runs/73)
-    printf '{"id":73,"name":"CI","path":".github/workflows/ci.yml","head_sha":"%s","event":"%s","status":"completed","conclusion":"failure","run_attempt":1,"created_at":"2026-12-01T00:00:00Z"}' "${FIXTURE_RUN_HEAD:-$FIXTURE_HEAD}" "${FIXTURE_EVENT:-workflow_dispatch}" ;;
+    printf '{"id":73,"name":"Tests","path":".github/workflows/tests.yml","head_sha":"cccccccccccccccccccccccccccccccccccccccc","head_branch":"%s","display_title":"CodeVetter tests %s","event":"workflow_dispatch","status":"queued","run_attempt":1,"created_at":"2026-12-01T00:00:00Z"}' "${FIXTURE_DISPATCH_BRANCH:-main}" "${FIXTURE_REQUESTED_SHA:-$FIXTURE_HEAD}" ;;
+  */actions/runs/74)
+    printf '{"id":74,"name":"CI","path":".github/workflows/ci.yml","head_sha":"%s","event":"pull_request","pull_requests":[{"number":%s}],"status":"completed","conclusion":"failure","run_attempt":1,"created_at":"2026-12-01T00:00:00Z"}' "$FIXTURE_HEAD" "${FIXTURE_PR:-2}" ;;
   *) exit 1 ;;
 esac
 "#,
@@ -76,7 +81,7 @@ esac
         std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
     )
     .unwrap();
-    let run = |action: &str, option: &[&str], overrides: &[(&str, &str)]| -> Output {
+    let run = |action: &str, options: &[&str], overrides: &[(&str, &str)]| -> Output {
         Command::new(env!("CARGO_BIN_EXE_codevetter"))
             .current_dir(&repo)
             .env("PATH", &path)
@@ -87,77 +92,68 @@ esac
                 "ci",
                 action,
                 "--change",
-                "HEAD^..HEAD",
-                "--expect-head",
-                &head,
+                "https://github.com/example/project/pull/1",
                 "--json",
             ])
-            .args(option)
+            .args(options)
             .output()
             .unwrap()
     };
 
-    let dispatch = ["--branch", "test-branch"];
-    for overrides in [
-        [("FIXTURE_BRANCH", "moved")],
-        [("FIXTURE_WORKFLOW", "changed")],
-    ] {
-        assert!(!run("dispatch", &dispatch, &overrides).status.success());
-        assert!(
-            !calls.exists(),
-            "no dispatch for a moved branch or changed workflow"
-        );
-    }
-    let successful = run("dispatch", &dispatch, &[]);
+    let dispatch = ["--expect-head", &head];
     assert!(
-        successful.status.success(),
-        "{}",
-        String::from_utf8_lossy(&successful.stderr)
+        !run("dispatch", &dispatch, &[("FIXTURE_REMOTE_SHA", "missing")])
+            .status
+            .success()
     );
-    let receipt: Value = serde_json::from_slice(&successful.stdout).unwrap();
+    assert!(!calls.exists());
+    let output = run("dispatch", &dispatch, &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(receipt["action_run_id"], 73);
-    assert_eq!(receipt["runs"][0]["head_sha"], head);
+    assert_eq!(receipt["runs"][0]["requested_sha"], head);
+    assert_ne!(receipt["runs"][0]["head_sha"], head);
     assert!(receipt["action_issue"].is_null());
 
-    let different_head = "f".repeat(40);
-    let drifted = run(
-        "dispatch",
-        &dispatch,
-        &[("FIXTURE_RUN_HEAD", &different_head)],
-    );
-    assert!(drifted.status.success());
-    let receipt: Value = serde_json::from_slice(&drifted.stdout).unwrap();
-    assert_eq!(receipt["action_run_id"], 73);
-    assert_eq!(receipt["runs"].as_array().unwrap().len(), 0);
-    assert!(receipt["action_issue"]
-        .as_str()
-        .unwrap()
-        .contains("different commit"));
-    let retry = ["--run-id", "73"];
+    let different_sha = "f".repeat(40);
+    for overrides in [
+        [("FIXTURE_REQUESTED_SHA", different_sha.as_str())],
+        [("FIXTURE_DISPATCH_BRANCH", "candidate-branch")],
+    ] {
+        let output = run("inspect", &["--run-id", "73"], &overrides);
+        assert!(output.status.success());
+        let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(receipt["runs"].as_array().unwrap().len(), 0);
+        assert!(receipt["action_issue"]
+            .as_str()
+            .unwrap()
+            .contains("does not match"));
+    }
+
+    let retry = ["--expect-head", &head, "--run-id", "74"];
     assert!(!run("retry", &retry, &[]).status.success());
-    assert!(!fs::read_to_string(&calls).unwrap().contains("retried"));
-    let retried = run("retry", &retry, &[("FIXTURE_EVENT", "pull_request")]);
+    assert!(!run(
+        "retry",
+        &retry,
+        &[("FIXTURE_PR", "1"), ("FIXTURE_WORKFLOW", "changed")]
+    )
+    .status
+    .success());
+    assert_eq!(fs::read_to_string(&calls).unwrap(), "dispatched\n");
+    let retried = run("retry", &retry, &[("FIXTURE_PR", "1")]);
     assert!(
         retried.status.success(),
         "{}",
         String::from_utf8_lossy(&retried.stderr)
     );
-    assert!(fs::read_to_string(&calls).unwrap().ends_with("retried\n"));
     let prior_writes = fs::read_to_string(&calls).unwrap();
-    let inspected = Command::new(env!("CARGO_BIN_EXE_codevetter"))
-        .current_dir(&repo)
-        .env("PATH", &path)
-        .env("FIXTURE_HEAD", &head)
-        .env("FIXTURE_WRITES", &calls)
-        .args([
-            "ci",
-            "inspect",
-            "--change",
-            "https://github.com/example/project/pull/1",
-            "--json",
-        ])
-        .output()
-        .unwrap();
+    assert!(prior_writes.ends_with("retried\n"));
+
+    let inspected = run("inspect", &["--run-id", "74"], &[]);
     assert!(
         inspected.status.success(),
         "{}",
@@ -166,5 +162,6 @@ esac
     let receipt: Value = serde_json::from_slice(&inspected.stdout).unwrap();
     assert_eq!(receipt["source"]["head_sha"], head);
     assert_eq!(receipt["source"]["changed_paths"], serde_json::json!([]));
+    assert_eq!(receipt["runs"].as_array().unwrap().len(), 0);
     assert_eq!(fs::read_to_string(&calls).unwrap(), prior_writes);
 }

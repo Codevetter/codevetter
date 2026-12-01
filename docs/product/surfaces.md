@@ -204,12 +204,14 @@ Runs and skip model review and performance.
 
 Testing loads GitHub Actions runs for the selected commit and refreshes them
 while the Testing view is open. It uses authenticated GitHub CLI. The repository’s
-existing workflow events start CI in GitHub. A repository can enable **Run CI** and failed PR-job retries by
-committing `.github/codevetter-ci.json` on its default branch with a single
-`workflow` filename, such as `{"workflow":"ci.yml"}`. Declare a test workflow
-whose manual-run defaults only run tests. CodeVetter checks the selected workflow
-against the default-branch definition before requesting a run. Results are attached
-only if GitHub reports the expected commit. GitHub keeps the job logs.
+existing workflow events start CI in GitHub. A repository can enable **Retry failed jobs** by committing `.github/codevetter-ci.json`
+on its default branch with a test-only PR `workflow` filename. Retries apply only
+to a run associated with the selected pull request and commit.
+An optional `dispatch_workflow` filename enables **Run CI**. This separate workflow
+runs from the repository’s default branch, accepts `expected_head_sha`, and tests
+that exact checkout without write permissions, secrets, or shared caches. Use
+`CodeVetter tests ` followed by the requested SHA as its run name so Testing can
+recover manual runs. GitHub keeps the job logs.
 
 ### Verification policy
 

@@ -114,7 +114,7 @@ final class CodeVetterUITests: XCTestCase {
     let cli = testingRepository.appending(path: "codevetter-fixture")
     let repoPath = testingRepository.resolvingSymlinksInPath().path
     let head = String(repeating: "b", count: 40)
-    let receipt: [String: Any] = [
+    var receipt: [String: Any] = [
       "schema_version": "codevetter.github-ci/v1",
       "repo_path": repoPath,
       "repository": "Example/AutomaticCI",
@@ -124,20 +124,18 @@ final class CodeVetterUITests: XCTestCase {
       ],
       "runs": [[
         "id": 17, "name": "Automatically loaded CI", "path": ".github/workflows/ci.yml",
-        "head_sha": head, "event": "pull_request", "status": "completed",
-        "conclusion": "success", "run_attempt": 1, "created_at": "2026-12-01T00:00:00Z",
+        "head_sha": head, "event": "pull_request", "status": "in_progress", "run_attempt": 1, "created_at": "2026-12-01T00:00:00Z",
       ]],
       "jobs": [["id": 22, "name": "Automatic test job", "status": "completed", "conclusion": "success"]],
       "jobs_run_id": 17,
       "can_retry": false,
     ]
-    let payload = String(decoding: try JSONSerialization.data(withJSONObject: receipt), as: UTF8.self)
+    let receiptFile = testingRepository.appending(path: "codevetter-fixture.json")
+    try JSONSerialization.data(withJSONObject: receipt).write(to: receiptFile, options: .atomic)
     let script = """
       #!/bin/sh
       if [ "$1" = ci ] && [ "$2" = inspect ]; then
-        /bin/cat <<'CODEVETTER_RECEIPT'
-      \(payload)
-      CODEVETTER_RECEIPT
+        /bin/cat "$0.json"
         exit 0
       fi
       exit 2
@@ -153,13 +151,19 @@ final class CodeVetterUITests: XCTestCase {
     defer { app.terminate() }
     dismissNativeFirstRunIfPresented(testCase: self, app: app)
     let input = app.textFields["testing-change-input"].firstMatch
-    let field = input.exists ? input : app.textFields.ci("main...HEAD")
+    let field = input.exists ? input : app.textFields.ci("main…HEAD")
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     field.click()
     field.typeKey("a", modifierFlags: .command)
     field.typeText("main...HEAD")
     XCTAssertTrue(
       app.staticTexts.ci("Example/AutomaticCI · bbbbbbbbbbbb").waitForExistence(timeout: 10))
+    XCTAssertTrue(app.links.ci("Automatic test job").exists)
+    receipt["jobs"] = [
+      ["id": 22, "name": "Refreshed test job", "status": "completed", "conclusion": "success"]
+    ]
+    try JSONSerialization.data(withJSONObject: receipt).write(to: receiptFile, options: .atomic)
+    XCTAssertTrue(app.links.ci("Refreshed test job").waitForExistence(timeout: 24))
   }
 
   @MainActor

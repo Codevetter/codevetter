@@ -40,13 +40,13 @@ struct PlannedBaseTest: Codable, Sendable {
 
 enum GitHubCIAction: Sendable {
   case inspect(runID: UInt64?)
-  case dispatch(head: String, branch: String)
+  case dispatch(head: String)
   case retry(head: String, runID: UInt64)
 
   var expectedHead: String? {
     switch self {
     case .inspect: nil
-    case .dispatch(let head, _), .retry(let head, _): head
+    case .dispatch(let head), .retry(let head, _): head
     }
   }
 
@@ -54,8 +54,8 @@ enum GitHubCIAction: Sendable {
     switch self {
     case .inspect(let id):
       ["inspect"] + (id.map { ["--run-id", String($0)] } ?? [])
-    case .dispatch(let head, let branch):
-      ["dispatch", "--expect-head", head, "--branch", branch]
+    case .dispatch(let head):
+      ["dispatch", "--expect-head", head]
     case .retry(let head, let id):
       ["retry", "--expect-head", head, "--run-id", String(id)]
     }
@@ -68,6 +68,7 @@ struct GitHubCIReceipt: Decodable, Sendable {
   let repository: String
   let source: VerificationSource
   let testWorkflow: String?
+  let dispatchWorkflow: String?
   let runs: [GitHubCIRun]
   let jobs: [GitHubCIJob]
   let jobsIssue: String?
@@ -90,6 +91,7 @@ struct GitHubCIReceipt: Decodable, Sendable {
     case schemaVersion = "schema_version"
     case repoPath = "repo_path"
     case testWorkflow = "test_workflow"
+    case dispatchWorkflow = "dispatch_workflow"
     case jobsIssue = "jobs_issue"
     case jobsRunID = "jobs_run_id"
     case canRetry = "can_retry"
@@ -104,12 +106,23 @@ struct GitHubCIRun: Decodable, Sendable {
   let path: String
   let headSHA: String
   let headBranch: String?
+  let requestedSHA: String?
   let event: String
   let status: String
   let conclusion: String?
   let runAttempt: Int
   let createdAt: String
   let runStartedAt: String?
+
+  var evidenceHead: String { requestedSHA ?? headSHA }
+
+  var eventLabel: String {
+    switch event {
+    case "workflow_dispatch": "Manual"
+    case "pull_request": "Pull request"
+    default: event.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+  }
 
   var queueDelay: String? {
     let format = Date.ISO8601FormatStyle()
@@ -125,6 +138,7 @@ struct GitHubCIRun: Decodable, Sendable {
     case id, name, path, event, status, conclusion
     case headSHA = "head_sha"
     case headBranch = "head_branch"
+    case requestedSHA = "requested_sha"
     case runAttempt = "run_attempt"
     case createdAt = "created_at"
     case runStartedAt = "run_started_at"
@@ -164,7 +178,7 @@ struct TestingExecutionView: View {
   @State private var plan: VerificationReceipt?
   @State private var tests: VerificationReceipt?
   @State private var ci: GitHubCIReceipt?
-  @State private var branch = ""
+  @State private var retryPending: (id: UInt64, attempt: Int)?
   @State private var issue: String?
   @State private var inProgress: String?
   @State private var operation: Task<Void, Never>?
@@ -185,7 +199,6 @@ struct TestingExecutionView: View {
     _plan = State(initialValue: plan)
     _tests = State(initialValue: tests)
     _ci = State(initialValue: ci)
-    _branch = State(initialValue: ci?.selectedRun?.headBranch ?? "")
   }
 
   private var unavailable: Bool { !context.available || operation != nil }
@@ -293,17 +306,17 @@ struct TestingExecutionView: View {
           Button(ci == nil ? "Load CI" : "Refresh CI") {
             fetchCI(.inspect(runID: ci?.actionRunID))
           }.disabled(ciUnavailable)
-          if let ci, ci.runs.count > 1 {
+          if let ci, ci.runs.contains(where: { $0.id != ci.jobsRunID }) {
             Menu("Other runs") {
               ForEach(ci.runs.filter { $0.id != ci.jobsRunID }, id: \.id) { run in
-                Button("\(run.name) · \(run.conclusion ?? run.status)") {
+                Button("\(run.name) · \(run.eventLabel) · \(run.conclusion ?? run.status)") {
                   fetchCI(.inspect(runID: run.id))
                 }
               }
             }
             .disabled(ciUnavailable)
           }
-          if let ci, let run = ci.selectedRun, ci.canRetry {
+          if let ci, let run = ci.selectedRun, ci.canRetry, retryPending == nil {
             Button("Retry failed jobs") { fetchCI(.retry(head: ci.source.headSha, runID: run.id)) }
               .disabled(ciUnavailable)
           }
@@ -317,8 +330,8 @@ struct TestingExecutionView: View {
       if let ci {
         Text("\(ci.repository) · \(ci.source.headSha.prefix(12))")
           .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
-        if let plan, plan.source.headSha != ci.source.headSha {
-          Text("CI and local tests show different commits. Plan tests again to compare them.")
+        if let plan, plan.source.resolvedRange != ci.source.resolvedRange {
+          Text("CI and local tests show different source ranges.")
             .font(.system(size: 11)).foregroundStyle(EvidenceStyle.warning)
         }
         if let run = ci.selectedRun {
@@ -329,16 +342,15 @@ struct TestingExecutionView: View {
           Text("No CI runs reported for this commit.")
             .font(.system(size: 11)).foregroundStyle(.secondary)
         }
-        if let workflow = ci.testWorkflow {
+        if let workflow = ci.dispatchWorkflow {
           HStack {
             Text(workflow).font(.system(size: 10, design: .monospaced))
-            TextField("GitHub branch", text: $branch).textFieldStyle(.roundedBorder)
-            Button("Run CI") { fetchCI(.dispatch(head: ci.source.headSha, branch: branch)) }
-              .premiumSecondaryButton()
-              .disabled(ciUnavailable || branch.trimmingCharacters(in: .whitespaces).isEmpty)
+            Spacer()
+            Button("Run CI") { fetchCI(.dispatch(head: ci.source.headSha)) }
+              .premiumSecondaryButton().disabled(ciUnavailable)
           }
         } else {
-          Text("Set .github/codevetter-ci.json on the default branch to enable CI controls.")
+          Text("Declare a default-branch test workflow to enable Run CI.")
             .font(.system(size: 11)).foregroundStyle(.secondary)
         }
       } else {
@@ -361,7 +373,11 @@ struct TestingExecutionView: View {
           color: status == "success" ? EvidenceStyle.success
             : (status == "failure" ? EvidenceStyle.failure : EvidenceStyle.warning))
       }
-      Text("Attempt \(run.runAttempt)" + (run.queueDelay.map { " · Started after \($0)" } ?? ""))
+      if retryPending?.id == run.id {
+        Text("GitHub accepted the retry. Waiting for the next attempt.")
+          .font(.system(size: 11)).foregroundStyle(EvidenceStyle.warning)
+      }
+      Text("\(run.eventLabel) · Attempt \(run.runAttempt)" + (run.queueDelay.map { " · Started after \($0)" } ?? ""))
         .font(.system(size: 10)).foregroundStyle(.secondary)
       if let jobsIssue = receipt.jobsIssue {
         Text(jobsIssue).font(.system(size: 11)).foregroundStyle(EvidenceStyle.warning)
@@ -401,8 +417,10 @@ struct TestingExecutionView: View {
     guard let plan, plan.status == "ready" else { return }
     tests = nil
     start("Running tests") {
-      tests = try await runner.run(
-        context.request(source: plan.source), preflight: false, onProgress: { _ in }).receipt
+      let result = try await runner.run(
+        context.request(source: plan.source), preflight: false, onProgress: { _ in })
+      try Task.checkCancellation()
+      tests = result.receipt
     }
   }
 
@@ -419,7 +437,8 @@ struct TestingExecutionView: View {
       if !ciUnavailable {
         await refreshCI(.inspect(runID: ci?.actionRunID))
       }
-      do { try await Task.sleep(for: ciIssue == nil ? ci?.refreshDelay ?? .seconds(15) : .seconds(60)) }
+      let delay: Duration = retryPending != nil ? .seconds(15) : (ci?.refreshDelay ?? .seconds(15))
+      do { try await Task.sleep(for: ciIssue == nil ? delay : .seconds(60)) }
       catch { return }
     }
   }
@@ -429,26 +448,42 @@ struct TestingExecutionView: View {
     ciBusy = true
     defer { ciBusy = false }
     do {
-      let previousHead = ci?.source.headSha
+      let previousRange = ci?.source.resolvedRange
+      if case .retry(_, let id) = action, let run = ci?.selectedRun, run.id == id {
+        retryPending = (id, run.runAttempt)
+      }
       var receipt = try await ciRunner.runGitHubCI(
         repositoryPath: context.repositoryPath, change: context.change, action: action)
-      if case .inspect(.some) = action, let previousHead, previousHead != receipt.source.headSha {
+      if case .inspect(.some) = action, let previousRange, previousRange != receipt.source.resolvedRange {
         receipt = try await ciRunner.runGitHubCI(
           repositoryPath: context.repositoryPath, change: context.change, action: .inspect(runID: nil))
       }
       try Task.checkCancellation()
       ci = receipt
       ciIssue = nil
-      if branch.isEmpty || previousHead != receipt.source.headSha {
-        branch = receipt.selectedRun?.headBranch ?? ""
+      if previousRange != receipt.source.resolvedRange
+        || receipt.runs.contains(where: { run in
+          guard let retryPending, run.id == retryPending.id else { return false }
+          return run.runAttempt > retryPending.attempt || run.status != "completed"
+        })
+      {
+        retryPending = nil
       }
       if operation == nil {
-        await restoreTests(for: receipt.source, fromCI: true)
+        if let plan, plan.source.resolvedRange != receipt.source.resolvedRange {
+          planTests()
+        } else {
+          await restoreTests(for: receipt.source, fromCI: true)
+        }
       }
     } catch is CancellationError {
     } catch {
-      ciIssue = ci == nil ? error.localizedDescription
-        : "CI refresh failed. Showing the last confirmed results."
+      if case .retry = action { retryPending = nil }
+      if case .inspect = action, ci != nil {
+        ciIssue = "CI refresh failed. Showing the last confirmed results."
+      } else {
+        ciIssue = error.localizedDescription
+      }
     }
   }
 

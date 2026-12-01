@@ -1103,6 +1103,7 @@ struct PremiumInput: View {
   let icon: String
   let placeholder: String
   @Binding var text: String
+  var inputIdentifier: String? = nil
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -1111,6 +1112,7 @@ struct PremiumInput: View {
         Image(systemName: icon).foregroundStyle(EvidenceStyle.amberForeground)
         TextField(placeholder, text: $text)
           .textFieldStyle(.plain)
+          .accessibilityIdentifier(inputIdentifier ?? placeholder)
           .font(.system(size: 12, weight: .medium, design: .monospaced))
       }
       .padding(.horizontal, 14)

@@ -3,7 +3,8 @@ use serde_json::Value;
 use std::path::Path;
 
 use super::trex_preview::{
-    parse_owner_repo, require_sha, resolve_ci_change, run_bounded_command, TrexSourceReceipt,
+    parse_owner_repo, require_sha, resolve_ci_change, run_bounded_command, TrexChangeKind,
+    TrexSourceReceipt,
 };
 
 const SCHEMA: &str = "codevetter.github-ci/v1";
@@ -11,17 +12,9 @@ const POLICY_PATH: &str = ".github/codevetter-ci.json";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CiAction {
-    Inspect {
-        run_id: Option<u64>,
-    },
-    Dispatch {
-        expected_head: String,
-        branch: String,
-    },
-    Retry {
-        expected_head: String,
-        run_id: u64,
-    },
+    Inspect { run_id: Option<u64> },
+    Dispatch { expected_head: String },
+    Retry { expected_head: String, run_id: u64 },
 }
 
 #[derive(Debug, Serialize)]
@@ -30,7 +23,9 @@ pub struct CiReceipt {
     pub repo_path: String,
     pub repository: String,
     pub source: TrexSourceReceipt,
+    pub pull_request: Option<u64>,
     pub test_workflow: Option<String>,
+    pub dispatch_workflow: Option<String>,
     pub runs: Vec<CiRun>,
     pub jobs: Vec<CiJob>,
     pub jobs_issue: Option<&'static str>,
@@ -47,12 +42,31 @@ pub struct CiRun {
     pub path: String,
     pub head_sha: String,
     pub head_branch: Option<String>,
+    pub display_title: Option<String>,
+    #[serde(skip_deserializing)]
+    pub requested_sha: Option<String>,
     pub event: String,
     pub status: String,
     pub conclusion: Option<String>,
     pub run_attempt: u32,
     pub created_at: String,
     pub run_started_at: Option<String>,
+    #[serde(default)]
+    pub pull_requests: Vec<CiPullRequest>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct CiPullRequest {
+    pub number: u64,
+}
+
+impl CiRun {
+    fn matches_selection(&self, selected_pr: Option<u64>) -> bool {
+        selected_pr.is_none_or(|number| {
+            self.event != "pull_request"
+                || self.pull_requests.iter().any(|pull| pull.number == number)
+        })
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -77,6 +91,48 @@ pub struct CiStep {
 #[serde(deny_unknown_fields)]
 struct TestWorkflowPolicy {
     workflow: String,
+    dispatch_workflow: Option<String>,
+}
+
+struct Dispatcher {
+    workflow: String,
+    default_branch: String,
+}
+
+impl Dispatcher {
+    fn run_endpoint(&self, endpoint: &str) -> String {
+        format!(
+            "{endpoint}/actions/workflows/{}/runs?branch={}&event=workflow_dispatch&per_page=20",
+            self.workflow, self.default_branch
+        )
+    }
+
+    fn identifies(&self, run: &CiRun) -> bool {
+        run.event == "workflow_dispatch"
+            && run.head_branch.as_deref() == Some(&self.default_branch)
+            && workflow_path_matches(&self.workflow, &run.path)
+    }
+}
+
+fn admit_run(
+    mut run: CiRun,
+    head: &str,
+    selected_pr: Option<u64>,
+    dispatcher: Option<&Dispatcher>,
+) -> Option<CiRun> {
+    if dispatcher.is_some_and(|dispatcher| dispatcher.identifies(&run)) {
+        if run
+            .display_title
+            .as_deref()?
+            .strip_prefix("CodeVetter tests ")
+            != Some(head)
+        {
+            return None;
+        }
+        run.requested_sha = Some(head.to_owned());
+        return Some(run);
+    }
+    (run.head_sha == head && run.matches_selection(selected_pr)).then_some(run)
 }
 
 #[derive(Deserialize)]
@@ -103,7 +159,20 @@ pub async fn run_ci(repo: &Path, change: &str, action: CiAction) -> Result<CiRec
     let repository = format!("{owner}/{name}");
     let endpoint = format!("repos/{repository}");
     let source = resolve_ci_change(repo_path, change).await?;
+    let pull_request = if source.kind == TrexChangeKind::PullRequest {
+        Some(
+            source
+                .input
+                .rsplit('/')
+                .next()
+                .and_then(|part| part.parse().ok())
+                .ok_or("Cannot identify the selected pull request.")?,
+        )
+    } else {
+        None
+    };
     let policy = load_policy(repo_path, &endpoint).await;
+    let dispatcher = load_dispatcher(repo_path, &endpoint, policy.as_ref()).await;
     let watched_run_id = match action {
         CiAction::Inspect { run_id } => run_id,
         _ => None,
@@ -112,7 +181,9 @@ pub async fn run_ci(repo: &Path, change: &str, action: CiAction) -> Result<CiRec
         repo_path,
         &endpoint,
         &source.head_sha,
+        pull_request,
         policy.as_ref(),
+        dispatcher.as_ref(),
         action,
     )
     .await?
@@ -125,24 +196,55 @@ pub async fn run_ci(repo: &Path, change: &str, action: CiAction) -> Result<CiRec
         (Err(_), Some(_)) => Vec::new(),
         (Err(error), None) => return Err(error),
     };
-    let mut runs = runs;
+    let mut runs: Vec<_> = runs
+        .into_iter()
+        .filter_map(|run| admit_run(run, &source.head_sha, pull_request, dispatcher.as_ref()))
+        .collect();
+    if let Some(dispatcher) = &dispatcher {
+        let manual: Result<RunList, _> =
+            github_get(repo_path, &dispatcher.run_endpoint(&endpoint)).await;
+        if let Ok(manual) = manual {
+            for run in manual.workflow_runs {
+                if dispatcher.identifies(&run) && !runs.iter().any(|known| known.id == run.id) {
+                    if let Some(run) =
+                        admit_run(run, &source.head_sha, pull_request, Some(dispatcher))
+                    {
+                        runs.push(run);
+                    }
+                }
+            }
+        }
+    }
     let mut action_issue = None;
     if let Some(id) = action_run_id.filter(|&id| !runs.iter().any(|run| run.id == id)) {
         let result: Result<CiRun, _> =
             github_get(repo_path, &format!("{endpoint}/actions/runs/{id}")).await;
         match result {
-            Ok(run) if run.id == id && run.head_sha == source.head_sha => runs.insert(0, run),
-            Ok(_) => action_issue = Some("GitHub ran a different commit. Its result is excluded."),
+            Ok(run) => match admit_run(run, &source.head_sha, pull_request, dispatcher.as_ref()) {
+                Some(run) if run.id == id => runs.insert(0, run),
+                _ => {
+                    action_issue =
+                        Some("This CI run does not match the selected commit or pull request.")
+                }
+            },
             Err(_) => action_issue = Some("Waiting for GitHub to report the run and its commit."),
         }
     }
     let selected = if let Some(id) = action_run_id {
         runs.iter().find(|run| run.id == id)
     } else {
-        runs.iter()
+        let mut defaults = runs
+            .iter()
+            .filter(|run| pull_request.is_none() || run.event == "pull_request");
+        defaults
+            .clone()
             .find(|run| policy.as_ref().is_some_and(|p| p.matches(run)))
-            .or_else(|| runs.iter().find(|run| run.name.eq_ignore_ascii_case("ci")))
-            .or(runs.first())
+            .or_else(|| {
+                defaults
+                    .clone()
+                    .find(|run| run.name.eq_ignore_ascii_case("ci"))
+            })
+            .or_else(|| defaults.next())
     };
     let jobs_run_id = selected.map(|run| run.id);
     let can_retry = selected.is_some_and(|run| policy.as_ref().is_some_and(|p| p.can_retry(run)));
@@ -164,7 +266,9 @@ pub async fn run_ci(repo: &Path, change: &str, action: CiAction) -> Result<CiRec
         repo_path: repo_path.to_owned(),
         repository,
         source,
+        pull_request,
         test_workflow: policy.map(|p| p.workflow),
+        dispatch_workflow: dispatcher.map(|dispatcher| dispatcher.workflow),
         runs,
         jobs,
         jobs_issue,
@@ -179,7 +283,9 @@ async fn change_ci_run(
     repo: &str,
     endpoint: &str,
     head: &str,
+    pull_request: Option<u64>,
     policy: Option<&TestWorkflowPolicy>,
+    dispatcher: Option<&Dispatcher>,
     action: CiAction,
 ) -> Result<Option<u64>, String> {
     let expected = match &action {
@@ -193,10 +299,16 @@ async fn change_ci_run(
     }
     let policy =
         policy.ok_or("This repository has no approved CI workflow on its default branch.")?;
-    verify_workflow_definition(repo, endpoint, policy, head).await?;
     match action {
-        CiAction::Dispatch { branch, .. } => dispatch(repo, endpoint, policy, head, &branch).await,
-        CiAction::Retry { run_id, .. } => retry(repo, endpoint, policy, head, run_id).await,
+        CiAction::Dispatch { .. } => {
+            let dispatcher = dispatcher
+                .ok_or("No default-branch dispatcher is configured for this repository.")?;
+            dispatch(repo, endpoint, dispatcher, head).await
+        }
+        CiAction::Retry { run_id, .. } => {
+            verify_workflow_definition(repo, endpoint, policy, head).await?;
+            retry(repo, endpoint, policy, head, pull_request, run_id).await
+        }
         CiAction::Inspect { .. } => Ok(None),
     }
 }
@@ -204,22 +316,21 @@ async fn change_ci_run(
 async fn dispatch(
     repo: &str,
     endpoint: &str,
-    policy: &TestWorkflowPolicy,
+    dispatcher: &Dispatcher,
     head: &str,
-    branch: &str,
 ) -> Result<Option<u64>, String> {
-    if !safe_branch(branch) {
-        return Err("Enter the GitHub branch that contains the selected revision.".into());
-    }
-    let reference: Value = github_get(repo, &format!("{endpoint}/git/ref/heads/{branch}")).await?;
-    if reference.pointer("/object/sha").and_then(Value::as_str) != Some(head) {
-        return Err("The GitHub branch does not point at the selected commit.".into());
+    let commit: Value = github_get(repo, &format!("{endpoint}/commits/{head}"))
+        .await
+        .map_err(|_| "The selected commit is unavailable to GitHub. Push it before running CI.")?;
+    if commit.get("sha").and_then(Value::as_str) != Some(head) {
+        return Err("GitHub could not verify the selected commit.".into());
     }
     let path = format!(
         "{endpoint}/actions/workflows/{}/dispatches",
-        policy.workflow
+        dispatcher.workflow
     );
-    let reference = format!("ref={branch}");
+    let reference = format!("ref={}", dispatcher.default_branch);
+    let expected = format!("inputs[expected_head_sha]={head}");
     let body = github(
         repo,
         &[
@@ -228,6 +339,8 @@ async fn dispatch(
             &path,
             "-f",
             &reference,
+            "-f",
+            &expected,
             "-F",
             "return_run_details=true",
         ],
@@ -245,11 +358,12 @@ async fn retry(
     endpoint: &str,
     policy: &TestWorkflowPolicy,
     head: &str,
+    pull_request: Option<u64>,
     id: u64,
 ) -> Result<Option<u64>, String> {
     let path = format!("{endpoint}/actions/runs/{id}");
     let run: CiRun = github_get(repo, &path).await?;
-    if run.head_sha != head || !policy.can_retry(&run) {
+    if run.head_sha != head || !run.matches_selection(pull_request) || !policy.can_retry(&run) {
         return Err(
             "Only failed PR jobs from the approved workflow and selected commit can be retried."
                 .into(),
@@ -284,16 +398,43 @@ async fn load_policy(repo: &str, endpoint: &str) -> Option<TestWorkflowPolicy> {
     .await
     .ok()?;
     let policy: TestWorkflowPolicy = serde_json::from_str(&body).ok()?;
-    let stem = policy
-        .workflow
-        .strip_suffix(".yml")
-        .or_else(|| policy.workflow.strip_suffix(".yaml"))?;
-    (!stem.is_empty()
-        && stem.len() <= 80
-        && stem
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+    (safe_workflow(&policy.workflow)
+        && policy
+            .dispatch_workflow
+            .as_ref()
+            .is_none_or(|name| safe_workflow(name) && name != &policy.workflow))
     .then_some(policy)
+}
+
+async fn load_dispatcher(
+    repo: &str,
+    endpoint: &str,
+    policy: Option<&TestWorkflowPolicy>,
+) -> Option<Dispatcher> {
+    let workflow = policy?.dispatch_workflow.clone()?;
+    let metadata: Value = github_get(repo, endpoint).await.ok()?;
+    let default_branch = metadata.get("default_branch").and_then(Value::as_str)?;
+    safe_branch(default_branch).then(|| Dispatcher {
+        workflow,
+        default_branch: default_branch.into(),
+    })
+}
+
+fn safe_workflow(workflow: &str) -> bool {
+    workflow
+        .strip_suffix(".yml")
+        .or_else(|| workflow.strip_suffix(".yaml"))
+        .is_some_and(|stem| {
+            !stem.is_empty()
+                && stem.len() <= 80
+                && stem
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+}
+
+fn workflow_path_matches(workflow: &str, path: &str) -> bool {
+    path.split('@').next() == Some(format!(".github/workflows/{workflow}").as_str())
 }
 
 impl TestWorkflowPolicy {
@@ -302,7 +443,7 @@ impl TestWorkflowPolicy {
     }
 
     fn matches(&self, run: &CiRun) -> bool {
-        run.path.split('@').next() == Some(self.path().as_str())
+        workflow_path_matches(&self.workflow, &run.path)
     }
 
     fn can_retry(&self, run: &CiRun) -> bool {
@@ -378,6 +519,7 @@ mod tests {
     fn retry_is_limited_to_failed_pull_request_jobs_in_the_configured_workflow() {
         let policy = TestWorkflowPolicy {
             workflow: "ci.yml".into(),
+            dispatch_workflow: None,
         };
         let mut run: CiRun = serde_json::from_value(serde_json::json!({
             "id": 7, "name": "CI", "path": ".github/workflows/ci.yml@refs/heads/main",

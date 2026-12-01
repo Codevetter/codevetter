@@ -4028,7 +4028,6 @@ fn parse_ci(mut arguments: impl Iterator<Item = String>, cwd: &Path) -> Result<C
     let mut repo_path = cwd.to_path_buf();
     let mut change = None;
     let mut expected_head = None;
-    let mut branch = None;
     let mut run_id = None;
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
@@ -4037,17 +4036,21 @@ fn parse_ci(mut arguments: impl Iterator<Item = String>, cwd: &Path) -> Result<C
             "--expect-head" => {
                 expected_head = Some(required_value(&mut arguments, "--expect-head")?)
             }
-            "--branch" => branch = Some(required_value(&mut arguments, "--branch")?),
             "--run-id" => run_id = Some(parse_number(&mut arguments, "--run-id")?),
             "--json" => {}
             _ => return Err(format!("unknown CI argument `{argument}`")),
         }
     }
-    let action = match (operation.as_str(), expected_head, branch, run_id) {
-        ("inspect", None, None, run_id) => CiAction::Inspect { run_id },
-        ("dispatch", Some(expected_head), Some(branch), None) => CiAction::Dispatch { expected_head, branch },
-        ("retry", Some(expected_head), None, Some(run_id)) => CiAction::Retry { expected_head, run_id },
-        _ => return Err("CI dispatch requires --expect-head and --branch; retry requires --expect-head and --run-id.".into()),
+    let action = match (operation.as_str(), expected_head, run_id) {
+        ("inspect", None, run_id) => CiAction::Inspect { run_id },
+        ("dispatch", Some(expected_head), None) => CiAction::Dispatch { expected_head },
+        ("retry", Some(expected_head), Some(run_id)) => CiAction::Retry {
+            expected_head,
+            run_id,
+        },
+        _ => {
+            return Err("CI dispatch requires --expect-head; retry also requires --run-id.".into())
+        }
     };
     Ok(CliCommand::Ci(CiArguments {
         repo_path,
