@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -190,6 +190,34 @@ export function nativeCheckInvocation(command, environment = process.env) {
       };
 }
 
+function prepareForegroundFixtures(spawn, cache) {
+  // XCTest cannot use the xcrun shim at /usr/bin/git inside its sandbox.
+  const git = spawn('/usr/bin/xcrun', ['--find', 'git'], {
+    cwd: repositoryRoot,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  if (git.error) throw git.error;
+  if (git.status !== 0) throw new Error('Xcode could not resolve Git for desktop qualification.');
+  writeFileSync(resolve(cache, '..', 'ui-git-path.txt'), git.stdout.trim());
+
+  // XCTest cannot create executable fixtures in the checkout.
+  const bin = resolve(cache, '..', 'ui-github-bin');
+  mkdirSync(bin, { recursive: true });
+  const source = resolve(repositoryRoot, 'apps/macos/CodeVetterUITests/fixtures/github-ci.c');
+  const mock = spawn(
+    '/usr/bin/xcrun',
+    ['clang', '-Wall', '-Wextra', '-Werror', source, '-o', resolve(bin, 'gh')],
+    {
+      cwd: repositoryRoot,
+      stdio: 'inherit',
+    }
+  );
+  if (mock.error) throw mock.error;
+  if (mock.status !== 0)
+    throw new Error('Could not build the GitHub desktop qualification fixture.');
+}
+
 export function runNativeChecks(options, spawn = spawnSync) {
   if (process.platform !== 'darwin') {
     throw new Error('Native CodeVetter checks require macOS.');
@@ -224,6 +252,7 @@ export function runNativeChecks(options, spawn = spawnSync) {
   for (const command of nativeCheckCommands(options, process.env)) {
     process.stdout.write(`\n[native] ${command.label}\n`);
     if (!command.backgroundSafe) {
+      prepareForegroundFixtures(spawn, cache);
       process.stdout.write(
         '[native] Foreground lane: CodeVetter and XCUITest may take focus until this command finishes.\n'
       );

@@ -2821,10 +2821,10 @@ public final class WorkbenchModel {
     }
   }
 
-  public func openRun(_ id: String) {
+  public func openRun(_ id: String, repositoryScoped: Bool = false) {
     runsShowsInvocations = false
     section = .runs
-    runLedgerScope = .all
+    runLedgerScope = repositoryScoped && canFilterRunsByRepository ? .currentRepository : .all
     selectedRunID = id
     loadRuns(selecting: id)
   }

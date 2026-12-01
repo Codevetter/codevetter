@@ -284,6 +284,7 @@ mod tests {
                 }),
                 performance_target: None,
                 skip_performance: false,
+                tests_only: false,
                 baseline_repo_path: None,
                 samples: 3,
                 warmups: 1,

@@ -4,6 +4,8 @@ public struct VerificationRequest: Sendable {
   public let requestID: String
   public let repositoryPath: String
   public let change: String
+  public let changeKind: TrexChangeKind
+  public let testsOnly: Bool
   public let expectedSource: VerificationSource?
   public let task: String
   public let reviewAgent: String
@@ -18,12 +20,16 @@ public struct VerificationRequest: Sendable {
     reviewAgent: String = "codex",
     specPaths: [String] = [],
     selectedRequirementIDs: [String] = [],
-    expectedSource: VerificationSource? = nil
+    expectedSource: VerificationSource? = nil,
+    changeKind: TrexChangeKind = .range,
+    testsOnly: Bool = false
   ) {
     self.requestID = requestID
     self.repositoryPath = repositoryPath
     self.change = change
     self.expectedSource = expectedSource
+    self.changeKind = changeKind
+    self.testsOnly = testsOnly
     self.task = task
     self.reviewAgent = reviewAgent
     self.specPaths = specPaths
@@ -1464,6 +1470,8 @@ public struct VerificationReceipt: Codable, Sendable {
   public let status: String?
   public let verdict: String?
   public let correctnessTarget: VerificationTarget?
+  let correctnessSelection: RepositoryTestSelection?
+  let independentCorrectnessTargets: [PlannedBaseTest]?
   public let performanceTarget: VerificationTarget?
   public let stages: VerificationStages?
   public let independentCorrectness: [VerificationStage]?
@@ -1481,6 +1489,8 @@ public struct VerificationReceipt: Codable, Sendable {
     case independentCorrectness = "independent_correctness"
     case specCoverage = "spec_coverage"
     case correctnessTarget = "correctness_target"
+    case correctnessSelection = "correctness_selection"
+    case independentCorrectnessTargets = "independent_correctness_targets"
     case performanceTarget = "performance_target"
   }
 
@@ -1498,6 +1508,10 @@ public struct VerificationReceipt: Codable, Sendable {
     verdict = try container.decodeIfPresent(String.self, forKey: .verdict)
     correctnessTarget = try container.decodeIfPresent(
       VerificationTarget.self, forKey: .correctnessTarget)
+    correctnessSelection = try? container.decodeIfPresent(
+      RepositoryTestSelection.self, forKey: .correctnessSelection)
+    independentCorrectnessTargets = try? container.decodeIfPresent(
+      [PlannedBaseTest].self, forKey: .independentCorrectnessTargets)
     performanceTarget = try container.decodeIfPresent(
       VerificationTarget.self, forKey: .performanceTarget)
     stages = try? container.decode(VerificationStages.self, forKey: .stages)
@@ -1869,10 +1883,11 @@ public final class CodeVetterProcessRunner: @unchecked Sendable {
       "check",
       "--request-id", request.requestID,
       "--repo", request.repositoryPath,
-      "--range", request.change,
+      request.changeKind.cliFlag, request.change,
       "--task", request.task,
       "--agent", request.reviewAgent,
     ]
+    if request.testsOnly { arguments.append("--tests-only") }
     if !preflight, let source = request.expectedSource {
       arguments += ["--expect-source", source.resolvedRange]
     }
@@ -1943,6 +1958,29 @@ public final class CodeVetterProcessRunner: @unchecked Sendable {
     } catch {
       throw VerificationRunnerError.invalidReceipt(error.localizedDescription)
     }
+  }
+
+  func runGitHubCI(
+    repositoryPath: String, change: String, action: GitHubCIAction
+  ) async throws -> GitHubCIReceipt {
+    let execution = try await runTrackedProcess(
+      executable: resolveExecutable(),
+      arguments: ["ci"] + action.arguments
+        + ["--repo", repositoryPath, "--change", change, "--json"]
+    )
+    guard execution.status == 0 else {
+      throw VerificationRunnerError.emptyReceipt(
+        execution.stderrString.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    let receipt = try JSONDecoder().decode(GitHubCIReceipt.self, from: Data(execution.stdoutString.utf8))
+    guard receipt.schemaVersion == "codevetter.github-ci/v1",
+      receipt.repoPath == URL(fileURLWithPath: repositoryPath).resolvingSymlinksInPath().path,
+      receipt.runs.allSatisfy({ $0.evidenceHead == receipt.source.headSha }),
+      action.expectedHead == nil || action.expectedHead == receipt.source.headSha
+    else {
+      throw VerificationRunnerError.invalidReceipt("GitHub CI receipt did not match the selected revision.")
+    }
+    return receipt
   }
 
   public func runTrex(_ request: TrexPreviewRequest) async throws -> TrexPreviewRunResult {

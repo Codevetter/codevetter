@@ -1,0 +1,49 @@
+name: CodeVetter tests
+run-name: CodeVetter tests ${{ inputs.expected_head_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_head_sha:
+        description: Full commit SHA to test
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  exact-commit:
+    name: Test selected commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Verify dispatcher ref and input
+        shell: bash
+        env:
+          SELECTED_SHA: ${{ inputs.expected_head_sha }}
+          DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "$DEFAULT_REF" ]]
+          [[ "$SELECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.expected_head_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Run runtime verification contracts
+        shell: bash
+        env:
+          SELECTED_SHA: ${{ inputs.expected_head_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SELECTED_SHA"
+          node --test \
+            scripts/runtime-failure-capsule/runtime-failure-capsule.test.mjs \
+            scripts/runtime-failure-capsule/execution-governance.test.mjs \
+            scripts/runtime-failure-capsule/prerequisite-preflight.test.mjs
