@@ -110,7 +110,7 @@ CodeVetter execution-backed verification
 
 Usage:
   codevetter check (--pr <url> | --range <base..head>) --task <text> [options]
-  codevetter trex (--pr <url> | --range <base..head>) --preview <url> [--repo <path>] [--json]
+  codevetter trex (--pr <url> | --range <base..head>) --preview <url> [--loopback-only] [--repo <path>] [--json]
   codevetter warm --operation <status|start|stop|run|cancel|cleanup|current> [--repo <path>] [options] [--json]
   codevetter differential --operation <prepare|run|cancel|cleanup> [--repo <path>] [options] [--json]
   codevetter scenario --operation <inspect|generate|validate|dry-run|accept|reject|cleanup> [options] [--json]
@@ -146,6 +146,7 @@ Options:
   --pr <url>       Canonical GitHub pull request URL
   --range <range>  Local base..head or base...head Git range
   --preview <url>  Existing HTTP(S) preview containing the change
+  --loopback-only  Pin the preview's numeric loopback origin; block other browser origins and methods
   --repo <path>    Repository path (defaults to the current directory)
   --task <text>    Intended behavior for the change
   --preflight      Validate source, specs, and targets without model or project execution
@@ -243,6 +244,7 @@ struct TrexArguments {
     change_kind: TrexChangeKind,
     change: String,
     preview_url: String,
+    loopback_only: bool,
     target_route: Option<String>,
     target_goal: Option<String>,
     output: OutputMode,
@@ -2280,6 +2282,7 @@ async fn run_trex(arguments: TrexArguments) -> Result<i32, String> {
             change_kind: arguments.change_kind,
             change: arguments.change,
             preview_url: arguments.preview_url,
+            loopback_only: arguments.loopback_only,
             target_route: arguments.target_route,
             target_goal: arguments.target_goal,
         },
@@ -2360,6 +2363,7 @@ fn parse_arguments(
     let mut pull_request = None;
     let mut range = None;
     let mut preview_url = None;
+    let mut loopback_only = false;
     let mut target_route = None;
     let mut target_goal = None;
     let mut output = OutputMode::Human;
@@ -2377,6 +2381,7 @@ fn parse_arguments(
             "--preview" => {
                 preview_url = Some(required_value(&mut arguments, "--preview")?);
             }
+            "--loopback-only" => loopback_only = true,
             "--route" => {
                 target_route = Some(required_value(&mut arguments, "--route")?);
             }
@@ -2395,12 +2400,16 @@ fn parse_arguments(
         (Some(_), Some(_)) => return Err("choose exactly one of --pr or --range".into()),
         (None, None) => return Err("one of --pr or --range is required".into()),
     };
+    if loopback_only && change_kind != TrexChangeKind::Range {
+        return Err("--loopback-only requires a local --range; pull requests use GitHub.".into());
+    }
     let preview_url = preview_url.ok_or_else(|| "--preview is required".to_string())?;
     Ok(CliCommand::Trex(TrexArguments {
         repo_path: repo_path.unwrap_or_else(|| cwd.to_path_buf()),
         change_kind,
         change,
         preview_url,
+        loopback_only,
         target_route,
         target_goal,
         output,

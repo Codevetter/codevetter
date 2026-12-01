@@ -122,6 +122,21 @@ codevetter trex \
   --preview https://widget-preview.example.com
 ```
 
+For an existing local preview, opt into a stricter origin policy:
+
+```bash
+codevetter trex \
+  --range main..HEAD \
+  --preview http://127.0.0.1:4173 \
+  --loopback-only
+```
+
+`--loopback-only` is available only with a local Git range. It requires a
+numeric loopback IP, pins that exact HTTP(S) origin before probing, and blocks
+redirects or browser requests to other origins. The browser also blocks
+methods other than GET and HEAD. The default T-Rex mode keeps its existing
+preview behavior.
+
 Use `--repo /path/to/repository` when the current directory is not the target.
 Use `--json` to print only the canonical receipt JSON for another tool.
 

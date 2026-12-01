@@ -30,6 +30,7 @@ fn fixture_receipt(verdict: TrexPreviewVerdict) -> TrexPreviewReceipt {
         schema_version: 1,
         run_id: "trex-preview-cli-fixture".into(),
         repo_path: "/tmp/widget".into(),
+        loopback_only: false,
         source: TrexSourceReceipt {
             kind: TrexChangeKind::Range,
             input: "main..HEAD".into(),
@@ -145,7 +146,27 @@ fn parser_defaults_to_current_repo_and_requires_one_source() {
     assert_eq!(arguments.change_kind, TrexChangeKind::Range);
     assert_eq!(arguments.target_route.as_deref(), Some("/checkout"));
     assert_eq!(arguments.target_goal.as_deref(), Some("Complete checkout"));
+    assert!(!arguments.loopback_only);
     assert_eq!(arguments.output, OutputMode::Human);
+
+    let CliCommand::Trex(loopback_arguments) = parse_arguments(
+        [
+            "trex".into(),
+            "--range".into(),
+            "main..HEAD".into(),
+            "--preview".into(),
+            "http://127.0.0.1:41880".into(),
+            "--loopback-only".into(),
+            "--json".into(),
+        ],
+        cwd,
+    )
+    .expect("loopback arguments") else {
+        panic!("expected trex");
+    };
+    assert!(loopback_arguments.loopback_only);
+    assert_eq!(loopback_arguments.change_kind, TrexChangeKind::Range);
+    assert_eq!(loopback_arguments.output, OutputMode::Json);
 
     assert!(parse_arguments(
         [
@@ -156,6 +177,18 @@ fn parser_defaults_to_current_repo_and_requires_one_source() {
             "main..HEAD".into(),
             "--preview".into(),
             "https://preview.example.com".into(),
+        ],
+        cwd,
+    )
+    .is_err());
+    assert!(parse_arguments(
+        [
+            "trex".into(),
+            "--pr".into(),
+            "https://github.com/acme/widget/pull/1".into(),
+            "--preview".into(),
+            "http://127.0.0.1:41880".into(),
+            "--loopback-only".into(),
         ],
         cwd,
     )
