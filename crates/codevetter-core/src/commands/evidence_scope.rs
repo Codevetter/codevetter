@@ -189,6 +189,7 @@ pub(super) async fn resolve_with_source(
         targets,
         (input.consumer == EvidenceScopeConsumer::Testing && priority_source_qualified)
             .then_some(&root),
+        input.kind == EvidenceScopeKind::Change && input.consumer == EvidenceScopeConsumer::Testing,
     );
     if input.consumer == EvidenceScopeConsumer::Testing {
         limitations.push("Check priority is ordinal scheduling advice, not correctness, defect probability, or approval. Downstream reach is not measured.".into());
@@ -225,6 +226,11 @@ pub(super) async fn resolve_with_source(
     }
     let uncovered_paths = uncovered_paths(&scope_paths, &scored);
     let status = if scored.is_empty() {
+        if input.kind == EvidenceScopeKind::Change
+            && input.consumer == EvidenceScopeConsumer::Testing
+        {
+            limitations.push("No supported test target was linked to the changed files.".into());
+        }
         "no_runnable_scope"
     } else {
         "ready"
@@ -809,7 +815,7 @@ fn score_targets(
     scope_paths: &[String],
     targets: Vec<DiscoveredTarget>,
 ) -> Vec<EvidenceScopeCandidate> {
-    score_targets_with_priority(kind, original_input, scope_paths, targets, None)
+    score_targets_with_priority(kind, original_input, scope_paths, targets, None, false)
 }
 
 fn score_targets_with_priority(
@@ -818,18 +824,37 @@ fn score_targets_with_priority(
     scope_paths: &[String],
     targets: Vec<DiscoveredTarget>,
     priority_root: Option<&Path>,
+    exact_change_tests: bool,
 ) -> Vec<EvidenceScopeCandidate> {
     let tokens = intent_tokens(original_input.unwrap_or_default());
+    let ranked = targets
+        .into_iter()
+        .filter_map(|target| {
+            let (score, sources) = if exact_change_tests {
+                if !target.testing_supported {
+                    return None;
+                }
+                change_test_score(scope_paths, &target)
+            } else {
+                target_score(kind, &tokens, scope_paths, &target)
+            };
+            (score > 0).then_some((target, score, sources))
+        })
+        .collect::<Vec<_>>();
     let priority_sources = priority_root.map(|root| {
         let mut remaining = MAX_CONTENT_BYTES;
         let mut related = BTreeMap::<String, (usize, usize)>::new();
-        for target in targets.iter().filter(|target| target.testing_supported) {
-            let (score, _) = target_score(kind, &tokens, scope_paths, target);
-            if kind != EvidenceScopeKind::Codebase && score == 0 {
-                continue;
-            }
-            for (relation, path) in priority_source_paths(scope_paths, target) {
-                let rank = (score, relation);
+        for (target, score, sources) in ranked
+            .iter()
+            .filter(|(target, _, _)| target.testing_supported)
+        {
+            let priority_paths = if exact_change_tests {
+                sources
+            } else {
+                scope_paths
+            };
+            for (relation, path) in priority_source_paths(priority_paths, target) {
+                let rank = (*score, relation);
                 related
                     .entry(path.clone())
                     .and_modify(|current| *current = (*current).max(rank))
@@ -850,13 +875,9 @@ fn score_targets_with_priority(
             })
             .collect::<BTreeMap<_, _>>()
     });
-    let mut candidates = targets
+    let mut candidates = ranked
         .into_iter()
-        .filter_map(|target| {
-            let (score, source_paths) = target_score(kind, &tokens, scope_paths, &target);
-            if kind != EvidenceScopeKind::Codebase && score == 0 {
-                return None;
-            }
+        .map(|(target, score, source_paths)| {
             let confidence_milli = if kind == EvidenceScopeKind::Codebase {
                 600
             } else {
@@ -867,13 +888,20 @@ fn score_targets_with_priority(
             let check_priority = priority_sources
                 .as_ref()
                 .filter(|_| target.testing_supported)
-                .map(|sources| assess_check_priority(scope_paths, &target, sources));
+                .map(|sources| {
+                    let priority_paths = if exact_change_tests {
+                        &source_paths
+                    } else {
+                        scope_paths
+                    };
+                    assess_check_priority(priority_paths, &target, sources)
+                });
             let reason = candidate_reason(kind, &source_paths, score);
             let id = format!(
                 "scope-{:x}",
                 Sha256::digest(format!("{}:{}", target.adapter, target.target))
             );
-            Some((
+            (
                 score,
                 EvidenceScopeCandidate {
                     id: id[..22].to_string(),
@@ -887,7 +915,7 @@ fn score_targets_with_priority(
                     testing_supported: target.testing_supported,
                     performance_supported: target.performance_supported,
                 },
-            ))
+            )
         })
         .collect::<Vec<_>>();
     candidates.sort_by(|(left_score, left), (right_score, right)| {
@@ -1063,6 +1091,80 @@ fn target_score(
     (score, sources)
 }
 
+fn change_test_score(scope_paths: &[String], target: &DiscoveredTarget) -> (usize, Vec<String>) {
+    let target_path = Path::new(&target.target);
+    let is_go = target.adapter == "go-test";
+    let imports = if is_go {
+        Vec::new()
+    } else {
+        runtime_module_sources(&target.target, &target.content)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|source| {
+                relative_module_path(&target.target, source.get(1..source.len().checked_sub(1)?)?)
+            })
+            .collect()
+    };
+    let target_stem = normalized_stem(&target.target);
+
+    let mut matches = scope_paths
+        .iter()
+        .filter_map(|source| {
+            let path = Path::new(source);
+            let score = if source == &target.target {
+                12
+            } else if !priority_source_path(source) {
+                return None;
+            } else if is_go {
+                if path.extension().is_some_and(|ext| ext == "go")
+                    && path.parent() == target_path.parent()
+                {
+                    8
+                } else {
+                    return None;
+                }
+            } else if !is_javascript_source(source) {
+                return None;
+            } else if imports.iter().any(|import| {
+                import == path
+                    || (import.extension().is_none() && import == &path.with_extension(""))
+            }) {
+                10
+            } else if path.parent() == target_path.parent()
+                && normalized_stem(source) == target_stem
+            {
+                8
+            } else {
+                return None;
+            };
+            Some((score, source))
+        })
+        .collect::<Vec<_>>();
+    matches.sort_by(|(left, left_path), (right, right_path)| {
+        right.cmp(left).then_with(|| left_path.cmp(right_path))
+    });
+    (
+        matches.iter().map(|(score, _)| score).sum(),
+        matches
+            .into_iter()
+            .take(6)
+            .map(|(_, path)| path.clone())
+            .collect(),
+    )
+}
+
+fn is_javascript_source(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx"
+            )
+        })
+}
+
 fn path_relation(source: &str, target: &str, target_content: &str) -> usize {
     if source == target {
         return 12;
@@ -1100,7 +1202,7 @@ fn candidate_reason(kind: EvidenceScopeKind, sources: &[String], score: usize) -
             if sources.is_empty() {
                 "Executable target matched the exact change".into()
             } else {
-                format!("Covers changed path {}", sources[0])
+                format!("Linked to changed path {}", sources[0])
             }
         }
     }
@@ -1387,6 +1489,7 @@ pub(super) mod tests {
             &scope,
             (0..30).map(target).collect(),
             Some(repo.path()),
+            false,
         );
         assert_eq!(candidates.len(), 30);
         assert!(candidates.iter().all(|candidate| candidate
@@ -1405,6 +1508,7 @@ pub(super) mod tests {
             &scope,
             vec![target(0), relevant],
             Some(repo.path()),
+            false,
         );
         assert_eq!(ranked[0].target, "tests/99.test.mjs");
         assert_eq!(ranked[0].confidence_milli, 950);
@@ -1458,6 +1562,7 @@ pub(super) mod tests {
                 &scope,
                 targets,
                 Some(repo.path()),
+                false,
             );
             assert!(ranked
                 .iter()
@@ -1516,6 +1621,7 @@ pub(super) mod tests {
             &source_paths,
             vec![target],
             Some(repo.path()),
+            false,
         );
         let priority = ranked[0].check_priority.as_ref().unwrap();
         assert_eq!(priority.score, 0);
@@ -2118,6 +2224,59 @@ require(runnerName); require(`node:test`);
         assert_eq!(
             intent_tokens("The checkout coupon calculation flow"),
             vec!["calculation", "checkout", "coupon"]
+        );
+    }
+
+    #[test]
+    fn changed_test_discovery_requires_a_concrete_source_link() {
+        let target = |name: &str, content: &str| DiscoveredTarget {
+            adapter: "node-test".into(),
+            target: name.into(),
+            name: None,
+            testing_supported: true,
+            performance_supported: true,
+            content: content.into(),
+        };
+        let unrelated = target(
+            "scripts/context-provider-evaluation.test.mjs",
+            "import test from 'node:test'; // ci mod codevetter invoke other fee",
+        );
+        let native_and_workflow_changes = [
+            ".github/workflows/ci.yml",
+            "crates/codevetter-core/src/bin/codevetter.rs",
+            "crates/codevetter-core/src/commands/mod.rs",
+            "skills/codevetter-evaluate/scripts/invoke.py",
+            "apps/macos/Sources/TestingView.swift",
+        ]
+        .map(str::to_owned);
+        let rank = |paths: &[String], targets| {
+            score_targets_with_priority(
+                EvidenceScopeKind::Change,
+                Some("main..feature/ci-mod"),
+                paths,
+                targets,
+                None,
+                true,
+            )
+        };
+        assert!(rank(&native_and_workflow_changes, vec![unrelated.clone()]).is_empty());
+
+        let mut changes = native_and_workflow_changes.to_vec();
+        changes.push("src/fee.mjs".into());
+        let related = target(
+            "tests/price.test.mjs",
+            "import test from 'node:test'; import { fee } from '../src/fee.mjs';",
+        );
+        let ranked = rank(&changes, vec![unrelated, related.clone()]);
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(ranked[0].target, related.target);
+        assert_eq!(ranked[0].source_paths, ["src/fee.mjs"]);
+
+        let ranked = rank(&[related.target.clone()], vec![related]);
+        assert_eq!(
+            ranked.len(),
+            1,
+            "a changed test is itself a runnable candidate"
         );
     }
 

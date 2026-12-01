@@ -196,8 +196,9 @@ latency or foreground interaction qualification.
 ### Repository checks in Testing
 
 Select a Git range or pull request, then use **Plan tests** and **Run tests**.
-The plan shows change-relevant tests and unchanged base-revision tests. The local
-checkout must be clean and at the selected head. Tests-only runs are saved in
+The plan shows changed tests and tests linked to changed source, including eligible
+unchanged base-revision tests. Files without a supported test match stay uncovered.
+The local checkout must be clean and at the selected head. Tests-only runs are saved in
 Runs and skip model review and performance.
 
 **Load CI** shows GitHub Actions runs on the selected commit using authenticated

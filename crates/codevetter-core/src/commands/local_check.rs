@@ -649,7 +649,7 @@ pub async fn preflight_local_check(
         limitations.push(
             test_plan
                 .err()
-                .unwrap_or_else(|| "No defensible correctness target matched this change".into()),
+                .unwrap_or_else(|| "No supported test target was linked to this change. Use the repository’s native test runner or CI.".into()),
         );
     }
     if performance_target.is_none() && !input.tests_only {
