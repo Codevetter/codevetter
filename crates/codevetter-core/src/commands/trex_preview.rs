@@ -1085,12 +1085,12 @@ fn verdict_label(verdict: TrexPreviewVerdict) -> &'static str {
     }
 }
 
-struct BoundedCommandOutput {
-    status_success: bool,
-    stdout: String,
+pub(super) struct BoundedCommandOutput {
+    pub status_success: bool,
+    pub stdout: String,
 }
 
-async fn run_bounded_command(
+pub(super) async fn run_bounded_command(
     program: &str,
     args: &[&str],
     cwd: &str,
@@ -1100,7 +1100,18 @@ async fn run_bounded_command(
             std::path::Path::new(cwd),
         ))
     } else {
-        Command::new(program)
+        let executable = if program == "gh" && cfg!(target_os = "macos") {
+            let inherited = std::env::var_os("PATH").unwrap_or_default();
+            std::env::split_paths(&inherited)
+                .filter(|path| path.is_absolute())
+                .chain(["/opt/homebrew/bin".into(), "/usr/local/bin".into()])
+                .map(|path| path.join("gh"))
+                .find(|path| path.is_file())
+                .unwrap_or_else(|| program.into())
+        } else {
+            program.into()
+        };
+        Command::new(executable)
     };
     let child = command
         .args(args)
@@ -1110,7 +1121,7 @@ async fn run_bounded_command(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|_| format!("T-Rex could not start `{program}`."))?;
+        .map_err(|_| format!("Could not start `{program}`."))?;
     let output = tokio::time::timeout(COMMAND_TIMEOUT, child.wait_with_output())
         .await
         .map_err(|_| {
@@ -1119,7 +1130,7 @@ async fn run_bounded_command(
                 COMMAND_TIMEOUT.as_secs()
             )
         })?
-        .map_err(|_| format!("T-Rex could not read `{program}` output."))?;
+        .map_err(|_| format!("Could not read `{program}` output."))?;
     validate_command_output_sizes(program, output.stdout.len(), output.stderr.len())?;
     Ok(BoundedCommandOutput {
         status_success: output.status.success(),
@@ -1143,6 +1154,7 @@ fn validate_command_output_sizes(
 
 fn safe_github_component(value: &str) -> bool {
     !value.is_empty()
+        && !matches!(value, "." | "..")
         && value.len() <= 100
         && value
             .chars()
@@ -1163,7 +1175,7 @@ fn safe_revision(value: &str) -> bool {
         })
 }
 
-fn require_sha(value: &str) -> Result<String, String> {
+pub(super) fn require_sha(value: &str) -> Result<String, String> {
     let normalized = value.trim().to_ascii_lowercase();
     if is_sha(&normalized) {
         Ok(normalized)
@@ -1207,14 +1219,24 @@ fn strip_extension(value: &str) -> &str {
         .unwrap_or(value)
 }
 
-fn parse_owner_repo(value: &str) -> Option<(String, String)> {
-    let stripped = value.trim().trim_end_matches('/').trim_end_matches(".git");
-    let tail = if let Some(rest) = stripped.strip_prefix("git@github.com:") {
+pub(super) fn parse_owner_repo(value: &str) -> Option<(String, String)> {
+    let value = value.trim().trim_end_matches('/');
+    let url;
+    let tail = if let Some(rest) = value.strip_prefix("git@github.com:") {
         rest
     } else {
-        let index = stripped.find("github.com/")?;
-        &stripped[index + "github.com/".len()..]
+        url = reqwest::Url::parse(value).ok()?;
+        if url.host_str() != Some("github.com")
+            || !matches!(url.scheme(), "https" | "ssh")
+            || url.port().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return None;
+        }
+        url.path().strip_prefix('/')?
     };
+    let tail = tail.trim_end_matches(".git");
     let mut parts = tail.split('/');
     let owner = parts.next()?.to_string();
     let repo = parts.next()?.to_string();

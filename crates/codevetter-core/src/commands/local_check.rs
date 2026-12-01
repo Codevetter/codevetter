@@ -168,6 +168,7 @@ pub struct LocalCheckInput {
     pub base_test_targets: Vec<String>,
     pub performance_target: Option<LocalCheckTarget>,
     pub skip_performance: bool,
+    pub tests_only: bool,
     pub baseline_repo_path: Option<PathBuf>,
     pub samples: u8,
     pub warmups: u8,
@@ -313,23 +314,28 @@ where
     } else {
         (primary_correctness, correctness, performance)
     };
-    let mut review_runtime_context = vec![
-        runtime_stage_review_context("correctness", &primary_correctness),
-        runtime_stage_review_context("performance", &performance),
-    ];
-    review_runtime_context.extend(independent_correctness.iter().enumerate().map(
-        |(index, run)| {
-            runtime_stage_review_context(
-                &format!("independent-correctness-{}", index + 1),
-                &run.stage,
-            )
-        },
-    ));
-    on_progress(LocalCheckProgress {
-        stage: "review",
-        state: "running",
-    });
-    let review =
+    let review = if input.tests_only {
+        skipped_stage(
+            "explicit_tests_only",
+            "Code review was skipped for this test run",
+        )
+    } else {
+        let mut review_runtime_context = vec![
+            runtime_stage_review_context("correctness", &primary_correctness),
+            runtime_stage_review_context("performance", &performance),
+        ];
+        review_runtime_context.extend(independent_correctness.iter().enumerate().map(
+            |(index, run)| {
+                runtime_stage_review_context(
+                    &format!("independent-correctness-{}", index + 1),
+                    &run.stage,
+                )
+            },
+        ));
+        on_progress(LocalCheckProgress {
+            stage: "review",
+            state: "running",
+        });
         match approved.and_then(|()| DetachedReviewSource::create(&repo_path, &source.head_sha)) {
             Ok(checkout) => {
                 run_review_stage(
@@ -345,7 +351,8 @@ where
                 .await
             }
             Err(error) => no_confidence_stage(Instant::now(), None, error),
-        };
+        }
+    };
     on_progress(progress_for_stage("review", &review));
     let optimization = if input.skip_performance {
         skipped_performance_stage()
@@ -390,7 +397,12 @@ where
             correctness_spec_evidence(&primary_correctness),
         )
     });
-    let verdict = apply_spec_confidence(aggregate_verdict(&stages), spec_coverage.as_ref());
+    let verdict = if input.tests_only {
+        tests_only_verdict(&stages.correctness, &independent_correctness)
+    } else {
+        aggregate_verdict(&stages)
+    };
+    let verdict = apply_spec_confidence(verdict, spec_coverage.as_ref());
     let limitations = collect_limitations(&stages);
 
     on_progress(LocalCheckProgress {
@@ -622,7 +634,7 @@ pub async fn preflight_local_check(
             });
         }
     }
-    let missing_review_executors = if input.review_agent == "cross" {
+    let missing_review_executors = if !input.tests_only && input.review_agent == "cross" {
         cross_review::missing_executors()
     } else {
         Vec::new()
@@ -640,7 +652,7 @@ pub async fn preflight_local_check(
                 .unwrap_or_else(|| "No defensible correctness target matched this change".into()),
         );
     }
-    if performance_target.is_none() {
+    if performance_target.is_none() && !input.tests_only {
         limitations.push(
             performance_plan
                 .err()
@@ -1959,6 +1971,23 @@ fn verdict_name(verdict: LocalCheckVerdict) -> &'static str {
     }
 }
 
+fn tests_only_verdict(
+    correctness: &LocalCheckStage,
+    independent: &[IndependentCorrectnessRun],
+) -> LocalCheckVerdict {
+    match correctness.status {
+        LocalCheckStatus::Failed => LocalCheckVerdict::Failed,
+        LocalCheckStatus::Passed
+            if independent
+                .iter()
+                .all(|run| run.stage.status == LocalCheckStatus::Passed) =>
+        {
+            LocalCheckVerdict::PassedWithLimits
+        }
+        _ => LocalCheckVerdict::NoConfidence,
+    }
+}
+
 fn aggregate_verdict(stages: &LocalCheckStages) -> LocalCheckVerdict {
     let statuses = [
         stages.review.status,
@@ -1981,6 +2010,13 @@ fn aggregate_verdict(stages: &LocalCheckStages) -> LocalCheckVerdict {
 }
 
 fn skipped_performance_stage() -> LocalCheckStage {
+    skipped_stage(
+        "explicit_skip_performance",
+        "Performance deliberately skipped; no performance or optimization result is claimed",
+    )
+}
+
+fn skipped_stage(reason: &str, limitation: &str) -> LocalCheckStage {
     LocalCheckStage {
         status: LocalCheckStatus::Skipped,
         duration_ms: 0,
@@ -1988,12 +2024,9 @@ fn skipped_performance_stage() -> LocalCheckStage {
         evidence: serde_json::json!({
             "schema_version": "codevetter.skipped-check-stage/v1",
             "status": "skipped",
-            "reason": "explicit_skip_performance",
+            "reason": reason,
         }),
-        limitations: vec![
-            "Performance deliberately skipped; no performance or optimization result is claimed"
-                .into(),
-        ],
+        limitations: vec![limitation.into()],
     }
 }
 
@@ -2339,6 +2372,7 @@ mod tests {
             base_test_targets: Vec::new(),
             performance_target: None,
             skip_performance: true,
+            tests_only: false,
             baseline_repo_path: None,
             samples: 2,
             warmups: 0,

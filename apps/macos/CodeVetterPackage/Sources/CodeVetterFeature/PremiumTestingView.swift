@@ -19,7 +19,7 @@ struct PremiumTestingView: View {
       PremiumPageHeader(
         eyebrow: "Runtime evidence",
         title: "Testing",
-        subtitle: "Inspect repository test results and verify deployed previews against exact changes"
+        subtitle: "Run repository tests, check GitHub CI, and verify deployed previews"
       ) {
         StatusPill(label: model.testingState.rawValue, color: testingStatusColor)
       }
@@ -83,14 +83,6 @@ struct PremiumTestingView: View {
           } else {
             repositoryResultsButton
           }
-          VStack(alignment: .leading, spacing: 5) {
-            Text("test your deployed preview")
-              .font(EvidenceStyle.headingFont(18))
-            Text("Choose a change and its preview URL.")
-              .font(.system(size: 11))
-              .foregroundStyle(.secondary)
-          }
-
           PremiumFieldLabel("SOURCE")
           Button {
             model.choosingRepository = true
@@ -147,6 +139,22 @@ struct PremiumTestingView: View {
               placeholder: changePlaceholder,
               text: $model.testingChange
             )
+          }
+
+          let context = TestingExecutionContext(
+            repositoryPath: model.repositoryPath,
+            changeKind: model.testingChangeKind,
+            change: model.testingChange.trimmingCharacters(in: .whitespacesAndNewlines)
+          )
+          TestingExecutionView(context: context)
+            .id(context)
+
+          VStack(alignment: .leading, spacing: 5) {
+            Text("test your deployed preview")
+              .font(EvidenceStyle.headingFont(18))
+            Text("Choose a change and its preview URL.")
+              .font(.system(size: 11))
+              .foregroundStyle(.secondary)
           }
 
           PremiumInput(

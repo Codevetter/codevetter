@@ -21,6 +21,7 @@ use codevetter_core::commands::fix_attempt::{
     FixAttemptInput, FixAttemptReceipt,
 };
 use codevetter_core::commands::fix_packet::build_agent_fix_packet;
+use codevetter_core::commands::github_ci::{run_ci, CiAction};
 use codevetter_core::commands::history_roots::{
     run_history_roots, HistoryRootsOperation, HistoryRootsReceipt,
 };
@@ -109,6 +110,7 @@ const HELP: &str = "\
 CodeVetter execution-backed verification
 
 Usage:
+  codevetter ci <inspect|dispatch|retry> --change <PR URL or Git range> [options] --json
   codevetter check (--pr <url> | --range <base..head>) --task <text> [options]
   codevetter trex (--pr <url> | --range <base..head>) --preview <url> [--repo <path>] [--json]
   codevetter warm --operation <status|start|stop|run|cancel|cleanup|current> [--repo <path>] [options] [--json]
@@ -162,6 +164,7 @@ Options:
   --perf-adapter <adapter>  Explicit performance adapter
   --perf-target <path>      Explicit performance target
   --perf-name <name>        Optional exact performance workload name
+  --tests-only               Run repository tests without review or performance
   --skip-performance       Run correctness and review without performance discovery or execution
   --baseline-repo <path>    Clean pre-optimization checkout for paired verification
   --samples <n>             Performance samples, 2-10 (default: 3)
@@ -249,6 +252,13 @@ struct TrexArguments {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+struct CiArguments {
+    repo_path: PathBuf,
+    change: String,
+    action: CiAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct CheckArguments {
     repo_path: PathBuf,
     change: String,
@@ -261,6 +271,7 @@ struct CheckArguments {
     base_test_targets: Vec<String>,
     performance_target: Option<LocalCheckTarget>,
     skip_performance: bool,
+    tests_only: bool,
     baseline_repo_path: Option<PathBuf>,
     samples: u8,
     warmups: u8,
@@ -533,6 +544,7 @@ struct WatcherArguments {
 enum CliCommand {
     Learning(codevetter_learning::LearningArguments),
     Check(Box<CheckArguments>),
+    Ci(CiArguments),
     Capabilities(OutputMode),
     CapabilitySchema,
     Collect(CollectArguments),
@@ -645,6 +657,14 @@ async fn run() -> Result<i32, String> {
             Ok(0)
         }
         CliCommand::Learning(arguments) => codevetter_learning::run(arguments).await,
+        CliCommand::Ci(arguments) => {
+            let receipt = run_ci(&arguments.repo_path, &arguments.change, arguments.action).await?;
+            println!(
+                "{}",
+                serde_json::to_string(&receipt).map_err(|_| "serialize GitHub CI receipt")?
+            );
+            Ok(0)
+        }
         CliCommand::Check(arguments) => run_check(*arguments).await,
         CliCommand::Collect(arguments) => run_collect(arguments).await,
         CliCommand::Runs(arguments) => run_runs(arguments),
@@ -2182,7 +2202,7 @@ async fn run_check(arguments: CheckArguments) -> Result<i32, String> {
     let preflight = arguments.preflight;
     let progress_json = arguments.progress_json;
     let request_id = arguments.request_id;
-    let (standards_pack, standards_context) = if preflight {
+    let (standards_pack, standards_context) = if preflight || arguments.tests_only {
         (None, None)
     } else {
         active_rubric_context()?
@@ -2201,6 +2221,7 @@ async fn run_check(arguments: CheckArguments) -> Result<i32, String> {
         base_test_targets: arguments.base_test_targets,
         performance_target: arguments.performance_target,
         skip_performance: arguments.skip_performance,
+        tests_only: arguments.tests_only,
         baseline_repo_path: arguments.baseline_repo_path,
         samples: arguments.samples,
         warmups: arguments.warmups,
@@ -2325,6 +2346,7 @@ fn parse_arguments(
         "outcomes" | "explain" => {
             return codevetter_learning::parse(&command, arguments).map(CliCommand::Learning)
         }
+        "ci" => return parse_ci(arguments, cwd),
         "check" => return parse_check(arguments, cwd),
         "collect" => return parse_collect(arguments, cwd),
         "runs" => return parse_runs(arguments),
@@ -3996,6 +4018,44 @@ fn parse_collect(
     }))
 }
 
+fn parse_ci(mut arguments: impl Iterator<Item = String>, cwd: &Path) -> Result<CliCommand, String> {
+    let operation = arguments
+        .next()
+        .ok_or("Choose a CI operation: inspect, dispatch, or retry.")?;
+    if matches!(operation.as_str(), "--help" | "-h") {
+        return Ok(CliCommand::Help);
+    }
+    let mut repo_path = cwd.to_path_buf();
+    let mut change = None;
+    let mut expected_head = None;
+    let mut branch = None;
+    let mut run_id = None;
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--repo" => repo_path = PathBuf::from(required_value(&mut arguments, "--repo")?),
+            "--change" => change = Some(required_value(&mut arguments, "--change")?),
+            "--expect-head" => {
+                expected_head = Some(required_value(&mut arguments, "--expect-head")?)
+            }
+            "--branch" => branch = Some(required_value(&mut arguments, "--branch")?),
+            "--run-id" => run_id = Some(parse_number(&mut arguments, "--run-id")?),
+            "--json" => {}
+            _ => return Err(format!("unknown CI argument `{argument}`")),
+        }
+    }
+    let action = match (operation.as_str(), expected_head, branch, run_id) {
+        ("inspect", None, None, run_id) => CiAction::Inspect { run_id },
+        ("dispatch", Some(expected_head), Some(branch), None) => CiAction::Dispatch { expected_head, branch },
+        ("retry", Some(expected_head), None, Some(run_id)) => CiAction::Retry { expected_head, run_id },
+        _ => return Err("CI dispatch requires --expect-head and --branch; retry requires --expect-head and --run-id.".into()),
+    };
+    Ok(CliCommand::Ci(CiArguments {
+        repo_path,
+        change: change.ok_or("--change is required")?,
+        action,
+    }))
+}
+
 fn parse_check(
     mut arguments: impl Iterator<Item = String>,
     cwd: &Path,
@@ -4016,6 +4076,7 @@ fn parse_check(
     let mut performance_target = None;
     let mut performance_name = None;
     let mut skip_performance = false;
+    let mut tests_only = false;
     let mut baseline_repo_path = None;
     let mut samples = 3;
     let mut warmups = 1;
@@ -4035,6 +4096,7 @@ fn parse_check(
             "--task" => task = Some(required_value(&mut arguments, "--task")?),
             "--preflight" => preflight = true,
             "--skip-performance" => skip_performance = true,
+            "--tests-only" => tests_only = true,
             "--progress-json" => progress_json = true,
             "--spec" => spec_paths.push(PathBuf::from(required_value(&mut arguments, "--spec")?)),
             "--requirement" => {
@@ -4088,6 +4150,7 @@ fn parse_check(
     if spec_paths.is_empty() && !selected_requirement_ids.is_empty() {
         return Err("--requirement requires at least one --spec".into());
     }
+    let skip_performance = skip_performance || tests_only;
     if skip_performance && (performance_target.is_some() || baseline_repo_path.is_some()) {
         return Err(
             "--skip-performance cannot be combined with a performance target or baseline".into(),
@@ -4111,6 +4174,7 @@ fn parse_check(
         base_test_targets,
         performance_target,
         skip_performance,
+        tests_only,
         baseline_repo_path,
         samples,
         warmups,

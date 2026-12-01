@@ -193,6 +193,21 @@ Refreshing explicitly replaces a local source snapshot; a drifted local diff
 is rejected. In-process benchmark timings do not establish keyboard-to-pixel
 latency or foreground interaction qualification.
 
+### Repository checks in Testing
+
+Select a Git range or pull request, then use **Plan tests** and **Run tests**.
+The plan shows change-relevant tests and unchanged base-revision tests. The local
+checkout must be clean and at the selected head. Tests-only runs are saved in
+Runs and skip model review and performance.
+
+**Load CI** shows GitHub Actions runs on the selected commit using authenticated
+GitHub CLI. A repository can enable **Run CI** and failed PR-job retries by
+committing `.github/codevetter-ci.json` on its default branch with a single
+`workflow` filename, such as `{"workflow":"ci.yml"}`. Declare a test workflow
+whose manual-run defaults only run tests. CodeVetter checks the selected workflow
+against the default-branch definition before requesting a run. Results are attached
+only if GitHub reports the expected commit. GitHub keeps the job logs.
+
 ### Verification policy
 
 Repository selection is shared across Explore, Review, Testing, Performance,
