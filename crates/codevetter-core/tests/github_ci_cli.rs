@@ -59,10 +59,12 @@ case "$*" in
   *"POST repos/example/project/actions/workflows/ci.yml/dispatches "*)
     printf '%s\n' dispatched >> "$FIXTURE_WRITES"
     printf '%s' '{"workflow_run_id":73}' ;;
+  *"POST repos/example/project/actions/runs/73/rerun-failed-jobs")
+    printf '%s\n' retried >> "$FIXTURE_WRITES" ;;
   */actions/runs?head_sha=*) printf '%s' '{"workflow_runs":[]}' ;;
   */actions/runs/73/jobs*) printf '%s' '{"jobs":[]}' ;;
   */actions/runs/73)
-    printf '{"id":73,"name":"CI","path":".github/workflows/ci.yml","head_sha":"%s","event":"workflow_dispatch","status":"queued","run_attempt":1,"created_at":"2026-12-01T00:00:00Z"}' "${FIXTURE_RUN_HEAD:-$FIXTURE_HEAD}" ;;
+    printf '{"id":73,"name":"CI","path":".github/workflows/ci.yml","head_sha":"%s","event":"%s","status":"completed","conclusion":"failure","run_attempt":1,"created_at":"2026-12-01T00:00:00Z"}' "${FIXTURE_RUN_HEAD:-$FIXTURE_HEAD}" "${FIXTURE_EVENT:-workflow_dispatch}" ;;
   *) exit 1 ;;
 esac
 "#,
@@ -73,7 +75,7 @@ esac
         std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
     )
     .unwrap();
-    let run = |overrides: &[(&str, &str)]| -> Output {
+    let run = |action: &str, option: &[&str], overrides: &[(&str, &str)]| -> Output {
         Command::new(env!("CARGO_BIN_EXE_codevetter"))
             .current_dir(&repo)
             .env("PATH", &path)
@@ -82,30 +84,30 @@ esac
             .envs(overrides.iter().copied())
             .args([
                 "ci",
-                "dispatch",
+                action,
                 "--change",
                 "HEAD^..HEAD",
                 "--expect-head",
                 &head,
-                "--branch",
-                "test-branch",
                 "--json",
             ])
+            .args(option)
             .output()
             .unwrap()
     };
 
+    let dispatch = ["--branch", "test-branch"];
     for overrides in [
         [("FIXTURE_BRANCH", "moved")],
         [("FIXTURE_WORKFLOW", "changed")],
     ] {
-        assert!(!run(&overrides).status.success());
+        assert!(!run("dispatch", &dispatch, &overrides).status.success());
         assert!(
             !calls.exists(),
             "no dispatch for a moved branch or changed workflow"
         );
     }
-    let successful = run(&[]);
+    let successful = run("dispatch", &dispatch, &[]);
     assert!(
         successful.status.success(),
         "{}",
@@ -117,7 +119,11 @@ esac
     assert!(receipt["action_issue"].is_null());
 
     let different_head = "f".repeat(40);
-    let drifted = run(&[("FIXTURE_RUN_HEAD", &different_head)]);
+    let drifted = run(
+        "dispatch",
+        &dispatch,
+        &[("FIXTURE_RUN_HEAD", &different_head)],
+    );
     assert!(drifted.status.success());
     let receipt: Value = serde_json::from_slice(&drifted.stdout).unwrap();
     assert_eq!(receipt["action_run_id"], 73);
@@ -126,4 +132,14 @@ esac
         .as_str()
         .unwrap()
         .contains("different commit"));
+    let retry = ["--run-id", "73"];
+    assert!(!run("retry", &retry, &[]).status.success());
+    assert!(!fs::read_to_string(&calls).unwrap().contains("retried"));
+    let retried = run("retry", &retry, &[("FIXTURE_EVENT", "pull_request")]);
+    assert!(
+        retried.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retried.stderr)
+    );
+    assert!(fs::read_to_string(&calls).unwrap().ends_with("retried\n"));
 }

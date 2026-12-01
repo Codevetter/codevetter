@@ -239,6 +239,16 @@ struct TestingExecutionView: View {
           Button(ci == nil ? "Load CI" : "Refresh CI") {
             fetchCI(.inspect(runID: ci?.actionRunID))
           }.disabled(unavailable)
+          if let ci, ci.runs.count > 1 {
+            Menu("Other runs") {
+              ForEach(ci.runs.filter { $0.id != ci.jobsRunID }, id: \.id) { run in
+                Button("\(run.name) · \(run.conclusion ?? run.status)") {
+                  fetchCI(.inspect(runID: run.id))
+                }
+              }
+            }
+            .disabled(unavailable)
+          }
           if let ci, let run = ci.selectedRun, ci.canRetry {
             Button("Retry failed jobs") { fetchCI(.retry(head: ci.source.headSha, runID: run.id)) }
               .disabled(unavailable)
