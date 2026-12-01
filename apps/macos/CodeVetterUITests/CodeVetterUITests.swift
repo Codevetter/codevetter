@@ -111,39 +111,46 @@ final class CodeVetterUITests: XCTestCase {
 
   @MainActor
   func testTestingLoadsCIWhenTheChangeIsEntered() throws {
-    let cli = testingRepository.appending(path: "codevetter-fixture")
-    let repoPath = testingRepository.resolvingSymlinksInPath().path
-    let head = String(repeating: "b", count: 40)
-    var receipt: [String: Any] = [
-      "schema_version": "codevetter.github-ci/v1",
-      "repo_path": repoPath,
-      "repository": "Example/AutomaticCI",
-      "source": [
-        "kind": "range", "input": "main..HEAD",
-        "base_sha": String(repeating: "a", count: 40), "head_sha": head, "changed_paths": [],
-      ],
-      "runs": [[
-        "id": 17, "name": "Automatically loaded CI", "path": ".github/workflows/ci.yml",
-        "head_sha": head, "event": "pull_request", "status": "in_progress", "run_attempt": 1, "created_at": "2026-12-01T00:00:00Z",
-      ]],
-      "jobs": [["id": 22, "name": "Automatic test job", "status": "completed", "conclusion": "success"]],
-      "jobs_run_id": 17,
-      "can_retry": false,
-    ]
-    let receiptFile = testingRepository.appending(path: "codevetter-fixture.json")
-    try JSONSerialization.data(withJSONObject: receipt).write(to: receiptFile, options: .atomic)
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent("../../..").standardizedFileURL
+    let cli = root.appending(path: "crates/codevetter-core/target/debug/codevetter")
+    XCTAssertTrue(FileManager.default.isExecutableFile(atPath: cli.path))
+
+    _ = try fixtureGit(["init", "-q", "-b", "main"])
+    _ = try fixtureGit(["commit", "--allow-empty", "-qm", "Fixture base"])
+    _ = try fixtureGit(["switch", "-qc", "candidate"])
+    _ = try fixtureGit(["commit", "--allow-empty", "-qm", "Fixture head"])
+    _ = try fixtureGit(["remote", "add", "origin", "https://github.com/example/automatic-ci.git"])
+    let head = try fixtureGit(["rev-parse", "HEAD"])
+
+    let mock = root.appending(path: "artifacts/automatic-ci-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: mock, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: mock) }
+    let gh = mock.appending(path: "gh")
+    let runs: [String: Any] = ["workflow_runs": [[
+      "id": 17, "name": "Automatically loaded CI", "path": ".github/workflows/ci.yml",
+      "head_sha": head, "event": "push", "status": "in_progress",
+      "run_attempt": 1, "created_at": "2026-12-01T00:00:00Z",
+    ]]]
+    try JSONSerialization.data(withJSONObject: runs)
+      .write(to: mock.appending(path: "runs.json"), options: .atomic)
+    let jobs = mock.appending(path: "jobs.json")
+    try writeFixtureCIJob("Automatic test job", to: jobs)
     let script = """
       #!/bin/sh
-      if [ "$1" = ci ] && [ "$2" = inspect ]; then
-        printf '%s\\n' "$*" >> "$0.calls"
-        exec /bin/cat "$0.json"
-      fi
-      exit 2
+      directory=${0%/*}
+      case "$*" in
+        */actions/runs/17/jobs?*) /usr/bin/touch "$directory/jobs-requested"
+          exec /bin/cat "$directory/jobs.json" ;;
+        */actions/runs?head_sha=*) exec /bin/cat "$directory/runs.json" ;;
+        *) exit 1 ;;
+      esac
       """
-    try script.write(to: cli, atomically: true, encoding: .utf8)
-    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
+    try script.write(to: gh, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: gh.path)
     let app = XCUIApplication()
     app.launchEnvironment["CODEVETTER_CLI_PATH"] = cli.path
+    app.launchEnvironment["PATH"] = "\(mock.path):/usr/bin:/bin:/usr/sbin:/sbin"
     app.launchArguments = [
       "--ui-test-repository", testingRepository.path, "--ui-test-section", "Testing",
     ]
@@ -158,9 +165,9 @@ final class CodeVetterUITests: XCTestCase {
     field.typeKey(.return, modifierFlags: [])
     XCTAssertEqual(field.value as? String, "main..HEAD")
 
-    let calls = testingRepository.appending(path: "codevetter-fixture.calls")
+    let requested = mock.appending(path: "jobs-requested")
     let autoInspection = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").contains("--change main..HEAD")
+      FileManager.default.fileExists(atPath: requested.path)
     }, object: nil)
     let firstInspection = XCTWaiter.wait(for: [autoInspection], timeout: 15)
     if firstInspection != .completed {
@@ -175,13 +182,34 @@ final class CodeVetterUITests: XCTestCase {
     let visible = initialJob.waitForExistence(timeout: 12)
     retainNativeRuntimeEvidence(testCase: self, app: app, name: "automatic-ci-initial")
     XCTAssertTrue(visible, "The automatically loaded CI job must be visible after scrolling")
-    receipt["jobs"] = [
-      ["id": 22, "name": "Refreshed test job", "status": "completed", "conclusion": "success"]
-    ]
-    try JSONSerialization.data(withJSONObject: receipt).write(to: receiptFile, options: .atomic)
+    try writeFixtureCIJob("Refreshed test job", to: jobs)
     let refreshed = app.links.ci("Refreshed test job").waitForExistence(timeout: 36)
     retainNativeRuntimeEvidence(testCase: self, app: app, name: "automatic-ci-refresh")
     XCTAssertTrue(refreshed, "The job must update without a refresh click")
+  }
+
+  private func fixtureGit(_ arguments: [String]) throws -> String {
+    let process = Process()
+    let output = Pipe()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+    process.currentDirectoryURL = testingRepository
+    process.arguments = [
+      "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+      "-c", "commit.gpgsign=false",
+    ] + arguments
+    process.standardOutput = output
+    try process.run()
+    let result = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    XCTAssertEqual(process.terminationStatus, 0, arguments.joined(separator: " "))
+    return String(decoding: result, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private func writeFixtureCIJob(_ name: String, to url: URL) throws {
+    let job: [String: Any] = [
+      "id": 22, "name": name, "status": "completed", "conclusion": "success",
+    ]
+    try JSONSerialization.data(withJSONObject: ["jobs": [job]]).write(to: url, options: .atomic)
   }
 
   @MainActor
