@@ -190,6 +190,18 @@ export function nativeCheckInvocation(command, environment = process.env) {
       };
 }
 
+function prepareForegroundGit(spawn, cache) {
+  // XCTest cannot use the xcrun shim at /usr/bin/git inside its sandbox.
+  const git = spawn('/usr/bin/xcrun', ['--find', 'git'], {
+    cwd: repositoryRoot,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  if (git.error) throw git.error;
+  if (git.status !== 0) throw new Error('Xcode could not resolve Git for desktop qualification.');
+  writeFileSync(resolve(cache, '..', 'ui-git-path.txt'), git.stdout.trim());
+}
+
 export function runNativeChecks(options, spawn = spawnSync) {
   if (process.platform !== 'darwin') {
     throw new Error('Native CodeVetter checks require macOS.');
@@ -224,16 +236,7 @@ export function runNativeChecks(options, spawn = spawnSync) {
   for (const command of nativeCheckCommands(options, process.env)) {
     process.stdout.write(`\n[native] ${command.label}\n`);
     if (!command.backgroundSafe) {
-      // XCTest's runner is sandboxed, where the /usr/bin/git xcrun shim fails.
-      // Resolve the selected Xcode's Git binary before entering that sandbox.
-      const git = spawn('/usr/bin/xcrun', ['--find', 'git'], {
-        cwd: repositoryRoot,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'inherit'],
-      });
-      if (git.error) throw git.error;
-      if (git.status !== 0) return git.status ?? 1;
-      writeFileSync(resolve(cache, '..', 'ui-git-path.txt'), git.stdout.trim());
+      prepareForegroundGit(spawn, cache);
       process.stdout.write(
         '[native] Foreground lane: CodeVetter and XCUITest may take focus until this command finishes.\n'
       );
