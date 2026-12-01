@@ -58,13 +58,24 @@ pub struct CiRun {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct CiPullRequest {
     pub number: u64,
+    pub base: Option<CiPullRequestBase>,
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+pub struct CiPullRequestBase {
+    pub sha: String,
+}
+
+type SelectedPullRequest<'a> = Option<(u64, &'a str)>;
+
 impl CiRun {
-    fn matches_selection(&self, selected_pr: Option<u64>) -> bool {
-        selected_pr.is_none_or(|number| {
+    fn matches_selection(&self, selected_pr: SelectedPullRequest<'_>) -> bool {
+        selected_pr.is_none_or(|(number, base_sha)| {
             self.event != "pull_request"
-                || self.pull_requests.iter().any(|pull| pull.number == number)
+                || self.pull_requests.iter().any(|pull| {
+                    pull.number == number
+                        && pull.base.as_ref().is_some_and(|base| base.sha == base_sha)
+                })
         })
     }
 }
@@ -111,13 +122,16 @@ impl Dispatcher {
         run.event == "workflow_dispatch"
             && run.head_branch.as_deref() == Some(&self.default_branch)
             && workflow_path_matches(&self.workflow, &run.path)
+            && run.path.split_once('@').is_none_or(|(_, reference)| {
+                reference.strip_prefix("refs/heads/") == Some(self.default_branch.as_str())
+            })
     }
 }
 
 fn admit_run(
     mut run: CiRun,
     head: &str,
-    selected_pr: Option<u64>,
+    selected_pr: SelectedPullRequest<'_>,
     dispatcher: Option<&Dispatcher>,
 ) -> Option<CiRun> {
     if dispatcher.is_some_and(|dispatcher| dispatcher.identifies(&run)) {
@@ -171,6 +185,7 @@ pub async fn run_ci(repo: &Path, change: &str, action: CiAction) -> Result<CiRec
     } else {
         None
     };
+    let selected_pr = pull_request.map(|number| (number, source.base_sha.as_str()));
     let policy = load_policy(repo_path, &endpoint).await;
     let dispatcher = load_dispatcher(repo_path, &endpoint, policy.as_ref()).await;
     let watched_run_id = match action {
@@ -181,7 +196,7 @@ pub async fn run_ci(repo: &Path, change: &str, action: CiAction) -> Result<CiRec
         repo_path,
         &endpoint,
         &source.head_sha,
-        pull_request,
+        selected_pr,
         policy.as_ref(),
         dispatcher.as_ref(),
         action,
@@ -198,7 +213,7 @@ pub async fn run_ci(repo: &Path, change: &str, action: CiAction) -> Result<CiRec
     };
     let mut runs: Vec<_> = runs
         .into_iter()
-        .filter_map(|run| admit_run(run, &source.head_sha, pull_request, dispatcher.as_ref()))
+        .filter_map(|run| admit_run(run, &source.head_sha, selected_pr, dispatcher.as_ref()))
         .collect();
     if let Some(dispatcher) = &dispatcher {
         let manual: Result<RunList, _> =
@@ -207,7 +222,7 @@ pub async fn run_ci(repo: &Path, change: &str, action: CiAction) -> Result<CiRec
             for run in manual.workflow_runs {
                 if dispatcher.identifies(&run) && !runs.iter().any(|known| known.id == run.id) {
                     if let Some(run) =
-                        admit_run(run, &source.head_sha, pull_request, Some(dispatcher))
+                        admit_run(run, &source.head_sha, selected_pr, Some(dispatcher))
                     {
                         runs.push(run);
                     }
@@ -220,7 +235,7 @@ pub async fn run_ci(repo: &Path, change: &str, action: CiAction) -> Result<CiRec
         let result: Result<CiRun, _> =
             github_get(repo_path, &format!("{endpoint}/actions/runs/{id}")).await;
         match result {
-            Ok(run) => match admit_run(run, &source.head_sha, pull_request, dispatcher.as_ref()) {
+            Ok(run) => match admit_run(run, &source.head_sha, selected_pr, dispatcher.as_ref()) {
                 Some(run) if run.id == id => runs.insert(0, run),
                 _ => {
                     action_issue =
@@ -283,7 +298,7 @@ async fn change_ci_run(
     repo: &str,
     endpoint: &str,
     head: &str,
-    pull_request: Option<u64>,
+    pull_request: SelectedPullRequest<'_>,
     policy: Option<&TestWorkflowPolicy>,
     dispatcher: Option<&Dispatcher>,
     action: CiAction,
@@ -358,7 +373,7 @@ async fn retry(
     endpoint: &str,
     policy: &TestWorkflowPolicy,
     head: &str,
-    pull_request: Option<u64>,
+    pull_request: SelectedPullRequest<'_>,
     id: u64,
 ) -> Result<Option<u64>, String> {
     let path = format!("{endpoint}/actions/runs/{id}");

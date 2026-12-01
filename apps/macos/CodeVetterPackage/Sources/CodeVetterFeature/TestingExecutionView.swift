@@ -227,7 +227,7 @@ struct TestingExecutionView: View {
     .background(EvidenceStyle.surface, in: RoundedRectangle(cornerRadius: 9))
     .overlay { RoundedRectangle(cornerRadius: 9).stroke(EvidenceStyle.separator) }
     .accessibilityIdentifier("repository-checks")
-    .task(id: context) {
+    .task(id: retryPending?.id) {
       guard liveTracking, context.available else { return }
       do { try await Task.sleep(for: .milliseconds(500)) }
       catch { return }

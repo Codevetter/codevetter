@@ -70,7 +70,7 @@ case "$*" in
   */actions/runs/73)
     printf '{"id":73,"name":"Tests","path":".github/workflows/tests.yml","head_sha":"cccccccccccccccccccccccccccccccccccccccc","head_branch":"%s","display_title":"CodeVetter tests %s","event":"workflow_dispatch","status":"queued","run_attempt":1,"created_at":"2026-12-01T00:00:00Z"}' "${FIXTURE_DISPATCH_BRANCH:-main}" "${FIXTURE_REQUESTED_SHA:-$FIXTURE_HEAD}" ;;
   */actions/runs/74)
-    printf '{"id":74,"name":"CI","path":".github/workflows/ci.yml","head_sha":"%s","event":"pull_request","pull_requests":[{"number":%s}],"status":"completed","conclusion":"failure","run_attempt":1,"created_at":"2026-12-01T00:00:00Z"}' "$FIXTURE_HEAD" "${FIXTURE_PR:-2}" ;;
+    printf '{"id":74,"name":"CI","path":".github/workflows/ci.yml","head_sha":"%s","event":"pull_request","pull_requests":[{"number":%s,"base":{"sha":"%s"}}],"status":"completed","conclusion":"failure","run_attempt":1,"created_at":"2026-12-01T00:00:00Z"}' "$FIXTURE_HEAD" "${FIXTURE_PR:-2}" "${FIXTURE_PR_BASE:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}" ;;
   *) exit 1 ;;
 esac
 "#,
@@ -140,6 +140,13 @@ esac
         "retry",
         &retry,
         &[("FIXTURE_PR", "1"), ("FIXTURE_WORKFLOW", "changed")]
+    )
+    .status
+    .success());
+    assert!(!run(
+        "retry",
+        &retry,
+        &[("FIXTURE_PR", "1"), ("FIXTURE_PR_BASE", "old-base")]
     )
     .status
     .success());
