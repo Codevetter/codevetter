@@ -134,12 +134,15 @@ fn admit_run(
     selected_pr: SelectedPullRequest<'_>,
     dispatcher: Option<&Dispatcher>,
 ) -> Option<CiRun> {
-    if dispatcher.is_some_and(|dispatcher| dispatcher.identifies(&run)) {
-        if run
-            .display_title
-            .as_deref()?
-            .strip_prefix("CodeVetter tests ")
-            != Some(head)
+    if let Some(dispatcher) =
+        dispatcher.filter(|dispatcher| workflow_path_matches(&dispatcher.workflow, &run.path))
+    {
+        if !dispatcher.identifies(&run)
+            || run
+                .display_title
+                .as_deref()?
+                .strip_prefix("CodeVetter tests ")
+                != Some(head)
         {
             return None;
         }
@@ -219,13 +222,15 @@ pub async fn run_ci(repo: &Path, change: &str, action: CiAction) -> Result<CiRec
         let manual: Result<RunList, _> =
             github_get(repo_path, &dispatcher.run_endpoint(&endpoint)).await;
         if let Ok(manual) = manual {
-            for run in manual.workflow_runs {
-                if dispatcher.identifies(&run) && !runs.iter().any(|known| known.id == run.id) {
-                    if let Some(run) =
-                        admit_run(run, &source.head_sha, selected_pr, Some(dispatcher))
-                    {
-                        runs.push(run);
-                    }
+            let admitted = manual.workflow_runs.into_iter().filter_map(|run| {
+                dispatcher
+                    .identifies(&run)
+                    .then(|| admit_run(run, &source.head_sha, selected_pr, Some(dispatcher)))
+                    .flatten()
+            });
+            for run in admitted {
+                if !runs.iter().any(|known| known.id == run.id) {
+                    runs.push(run);
                 }
             }
         }
@@ -262,7 +267,8 @@ pub async fn run_ci(repo: &Path, change: &str, action: CiAction) -> Result<CiRec
             .or_else(|| defaults.next())
     };
     let jobs_run_id = selected.map(|run| run.id);
-    let can_retry = selected.is_some_and(|run| policy.as_ref().is_some_and(|p| p.can_retry(run)));
+    let can_retry = selected_pr.is_some()
+        && selected.is_some_and(|run| policy.as_ref().is_some_and(|p| p.can_retry(run)));
     let (jobs, jobs_issue) = if let Some(run) = selected {
         let jobs: Result<JobList, _> = github_get(
             repo_path,
@@ -321,8 +327,10 @@ async fn change_ci_run(
             dispatch(repo, endpoint, dispatcher, head).await
         }
         CiAction::Retry { run_id, .. } => {
-            verify_workflow_definition(repo, endpoint, policy, head).await?;
-            retry(repo, endpoint, policy, head, pull_request, run_id).await
+            let selected_pr =
+                pull_request.ok_or("Select a GitHub pull request before retrying CI.")?;
+            verify_workflow_definition(repo, endpoint, policy, head, selected_pr.1).await?;
+            retry(repo, endpoint, policy, head, selected_pr, run_id).await
         }
         CiAction::Inspect { .. } => Ok(None),
     }
@@ -373,12 +381,13 @@ async fn retry(
     endpoint: &str,
     policy: &TestWorkflowPolicy,
     head: &str,
-    pull_request: SelectedPullRequest<'_>,
+    pull_request: (u64, &str),
     id: u64,
 ) -> Result<Option<u64>, String> {
     let path = format!("{endpoint}/actions/runs/{id}");
     let run: CiRun = github_get(repo, &path).await?;
-    if run.head_sha != head || !run.matches_selection(pull_request) || !policy.can_retry(&run) {
+    if run.head_sha != head || !run.matches_selection(Some(pull_request)) || !policy.can_retry(&run)
+    {
         return Err(
             "Only failed PR jobs from the approved workflow and selected commit can be retried."
                 .into(),
@@ -477,14 +486,15 @@ async fn verify_workflow_definition(
     endpoint: &str,
     policy: &TestWorkflowPolicy,
     head: &str,
+    base: &str,
 ) -> Result<(), String> {
     let path = format!("{endpoint}/contents/{}", policy.path());
     let approved: Value = github_get(repo, &path).await?;
-    let selected: Value = github_get(repo, &format!("{path}?ref={head}")).await?;
-    if approved["sha"].as_str().is_none() || approved["sha"] != selected["sha"] {
-        return Err(
-            "The selected workflow differs from the approved version on the default branch.".into(),
-        );
+    for revision in [head, base] {
+        let selected: Value = github_get(repo, &format!("{path}?ref={revision}")).await?;
+        if approved["sha"].as_str().is_none() || approved["sha"] != selected["sha"] {
+            return Err("The pull request workflow differs from the approved version on the default branch.".into());
+        }
     }
     Ok(())
 }
