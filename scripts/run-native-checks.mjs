@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -224,6 +224,16 @@ export function runNativeChecks(options, spawn = spawnSync) {
   for (const command of nativeCheckCommands(options, process.env)) {
     process.stdout.write(`\n[native] ${command.label}\n`);
     if (!command.backgroundSafe) {
+      // XCTest's runner is sandboxed, where the /usr/bin/git xcrun shim fails.
+      // Resolve the selected Xcode's Git binary before entering that sandbox.
+      const git = spawn('/usr/bin/xcrun', ['--find', 'git'], {
+        cwd: repositoryRoot,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'inherit'],
+      });
+      if (git.error) throw git.error;
+      if (git.status !== 0) return git.status ?? 1;
+      writeFileSync(resolve(cache, '..', 'ui-git-path.txt'), git.stdout.trim());
       process.stdout.write(
         '[native] Foreground lane: CodeVetter and XCUITest may take focus until this command finishes.\n'
       );

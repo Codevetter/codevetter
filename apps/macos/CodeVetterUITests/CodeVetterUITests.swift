@@ -116,12 +116,17 @@ final class CodeVetterUITests: XCTestCase {
     let cli = root.appending(path: "crates/codevetter-core/target/debug/codevetter")
     XCTAssertTrue(FileManager.default.isExecutableFile(atPath: cli.path))
 
-    _ = try fixtureGit(["init", "-q", "-b", "main"])
-    _ = try fixtureGit(["commit", "--allow-empty", "-qm", "Fixture base"])
-    _ = try fixtureGit(["switch", "-qc", "candidate"])
-    _ = try fixtureGit(["commit", "--allow-empty", "-qm", "Fixture head"])
-    _ = try fixtureGit(["remote", "add", "origin", "https://github.com/example/automatic-ci.git"])
-    let head = try fixtureGit(["rev-parse", "HEAD"])
+    let gitPath = try String(
+      contentsOf: root.appending(path: "artifacts/native-checks/ui-git-path.txt"), encoding: .utf8
+    ).trimmingCharacters(in: .whitespacesAndNewlines)
+    let git = URL(fileURLWithPath: gitPath)
+    XCTAssertTrue(FileManager.default.isExecutableFile(atPath: git.path))
+    _ = try fixtureGit(git, ["init", "-q", "-b", "main"])
+    _ = try fixtureGit(git, ["commit", "--allow-empty", "-qm", "Fixture base"])
+    _ = try fixtureGit(git, ["switch", "-qc", "candidate"])
+    _ = try fixtureGit(git, ["commit", "--allow-empty", "-qm", "Fixture head"])
+    _ = try fixtureGit(git, ["remote", "add", "origin", "https://github.com/example/automatic-ci.git"])
+    let head = try fixtureGit(git, ["rev-parse", "HEAD"])
 
     let mock = root.appending(path: "artifacts/automatic-ci-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: mock, withIntermediateDirectories: true)
@@ -150,7 +155,8 @@ final class CodeVetterUITests: XCTestCase {
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: gh.path)
     let app = XCUIApplication()
     app.launchEnvironment["CODEVETTER_CLI_PATH"] = cli.path
-    app.launchEnvironment["PATH"] = "\(mock.path):/usr/bin:/bin:/usr/sbin:/sbin"
+    app.launchEnvironment["PATH"] =
+      "\(mock.path):\(git.deletingLastPathComponent().path):/usr/bin:/bin:/usr/sbin:/sbin"
     app.launchArguments = [
       "--ui-test-repository", testingRepository.path, "--ui-test-section", "Testing",
     ]
@@ -188,10 +194,10 @@ final class CodeVetterUITests: XCTestCase {
     XCTAssertTrue(refreshed, "The job must update without a refresh click")
   }
 
-  private func fixtureGit(_ arguments: [String]) throws -> String {
+  private func fixtureGit(_ executable: URL, _ arguments: [String]) throws -> String {
     let process = Process()
     let output = Pipe()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+    process.executableURL = executable
     process.currentDirectoryURL = testingRepository
     process.arguments = [
       "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
