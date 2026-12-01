@@ -1033,30 +1033,34 @@ fn assess_check_priority(
 
 pub(crate) fn priority_source_path(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
-    safe_relative(path)
-        && !excluded_path(path)
-        && is_source_path(path)
+    scope_source_path(path)
         && !lower.ends_with(".json")
         && !lower.split('/').any(|part| {
-            part.starts_with('.')
-                || [
-                    "secrets",
-                    "credentials",
-                    "generated",
-                    "fixtures",
-                    "__fixtures__",
-                    "tests",
-                    "__tests__",
-                    "test",
-                    "e2e",
-                    "target",
-                ]
-                .contains(&part)
-                || part.contains("secret")
-                || part.contains("credential")
+            [
+                "fixtures",
+                "__fixtures__",
+                "tests",
+                "__tests__",
+                "test",
+                "e2e",
+            ]
+            .contains(&part)
                 || part.contains(".test.")
                 || part.contains(".spec.")
                 || part.ends_with("_test.go")
+        })
+}
+
+fn scope_source_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    safe_relative(path)
+        && !excluded_path(path)
+        && is_source_path(path)
+        && !lower.split('/').any(|part| {
+            part.starts_with('.')
+                || ["secrets", "credentials", "generated", "target"].contains(&part)
+                || part.contains("secret")
+                || part.contains("credential")
         })
 }
 
@@ -1113,7 +1117,7 @@ fn change_test_score(scope_paths: &[String], target: &DiscoveredTarget) -> (usiz
             let path = Path::new(source);
             let score = if source == &target.target {
                 12
-            } else if !priority_source_path(source) {
+            } else if !scope_source_path(source) {
                 return None;
             } else if is_go {
                 if path.extension().is_some_and(|ext| ext == "go")
@@ -1123,14 +1127,16 @@ fn change_test_score(scope_paths: &[String], target: &DiscoveredTarget) -> (usiz
                 } else {
                     return None;
                 }
-            } else if !is_javascript_source(source) {
-                return None;
             } else if imports.iter().any(|import| {
                 import == path
-                    || (import.extension().is_none() && import == &path.with_extension(""))
+                    || (is_javascript_source(source)
+                        && import.extension().is_none()
+                        && import == &path.with_extension(""))
             }) {
                 10
-            } else if path.parent() == target_path.parent()
+            } else if is_javascript_source(source)
+                && priority_source_path(source)
+                && path.parent() == target_path.parent()
                 && normalized_stem(source) == target_stem
             {
                 8
@@ -2271,6 +2277,13 @@ require(runnerName); require(`node:test`);
         assert_eq!(ranked.len(), 1);
         assert_eq!(ranked[0].target, related.target);
         assert_eq!(ranked[0].source_paths, ["src/fee.mjs"]);
+
+        let config = target(
+            "tests/config.test.cjs",
+            "require('node:test'); require('../fixtures/config.json');",
+        );
+        let ranked = rank(&["fixtures/config.json".into()], vec![config]);
+        assert_eq!(ranked[0].source_paths, ["fixtures/config.json"]);
 
         let ranked = rank(&[related.target.clone()], vec![related]);
         assert_eq!(
