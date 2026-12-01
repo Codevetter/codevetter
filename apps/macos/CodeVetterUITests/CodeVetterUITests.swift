@@ -116,8 +116,9 @@ final class CodeVetterUITests: XCTestCase {
     let cli = root.appending(path: "crates/codevetter-core/target/debug/codevetter")
     XCTAssertTrue(FileManager.default.isExecutableFile(atPath: cli.path))
 
+    let support = root.appending(path: "artifacts/native-checks")
     let gitPath = try String(
-      contentsOf: root.appending(path: "artifacts/native-checks/ui-git-path.txt"), encoding: .utf8
+      contentsOf: support.appending(path: "ui-git-path.txt"), encoding: .utf8
     ).trimmingCharacters(in: .whitespacesAndNewlines)
     let git = URL(fileURLWithPath: gitPath)
     XCTAssertTrue(FileManager.default.isExecutableFile(atPath: git.path))
@@ -128,10 +129,10 @@ final class CodeVetterUITests: XCTestCase {
     _ = try fixtureGit(git, ["remote", "add", "origin", "https://github.com/example/automatic-ci.git"])
     let head = try fixtureGit(git, ["rev-parse", "HEAD"])
 
-    let mock = root.appending(path: "artifacts/automatic-ci-\(UUID().uuidString)")
+    let fixtureBin = support.appending(path: "ui-github-bin")
+    XCTAssertTrue(FileManager.default.isExecutableFile(atPath: fixtureBin.appending(path: "gh").path))
+    let mock = testingRepository.appending(path: "github-responses")
     try FileManager.default.createDirectory(at: mock, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: mock) }
-    let gh = mock.appending(path: "gh")
     let runs: [String: Any] = ["workflow_runs": [[
       "id": 17, "name": "Automatically loaded CI", "path": ".github/workflows/ci.yml",
       "head_sha": head, "event": "push", "status": "in_progress",
@@ -141,22 +142,11 @@ final class CodeVetterUITests: XCTestCase {
       .write(to: mock.appending(path: "runs.json"), options: .atomic)
     let jobs = mock.appending(path: "jobs.json")
     try writeFixtureCIJob("Automatic test job", to: jobs)
-    let script = """
-      #!/bin/sh
-      directory=${0%/*}
-      case "$*" in
-        */actions/runs/17/jobs?*) /usr/bin/touch "$directory/jobs-requested"
-          exec /bin/cat "$directory/jobs.json" ;;
-        */actions/runs?head_sha=*) exec /bin/cat "$directory/runs.json" ;;
-        *) exit 1 ;;
-      esac
-      """
-    try script.write(to: gh, atomically: true, encoding: .utf8)
-    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: gh.path)
     let app = XCUIApplication()
     app.launchEnvironment["CODEVETTER_CLI_PATH"] = cli.path
+    app.launchEnvironment["CODEVETTER_UI_CI_FIXTURE"] = mock.path
     app.launchEnvironment["PATH"] =
-      "\(mock.path):\(git.deletingLastPathComponent().path):/usr/bin:/bin:/usr/sbin:/sbin"
+      "\(fixtureBin.path):\(git.deletingLastPathComponent().path):/usr/bin:/bin:/usr/sbin:/sbin"
     app.launchArguments = [
       "--ui-test-repository", testingRepository.path, "--ui-test-section", "Testing",
     ]

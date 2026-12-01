@@ -190,7 +190,7 @@ export function nativeCheckInvocation(command, environment = process.env) {
       };
 }
 
-function prepareForegroundGit(spawn, cache) {
+function prepareForegroundFixtures(spawn, cache) {
   // XCTest cannot use the xcrun shim at /usr/bin/git inside its sandbox.
   const git = spawn('/usr/bin/xcrun', ['--find', 'git'], {
     cwd: repositoryRoot,
@@ -200,6 +200,22 @@ function prepareForegroundGit(spawn, cache) {
   if (git.error) throw git.error;
   if (git.status !== 0) throw new Error('Xcode could not resolve Git for desktop qualification.');
   writeFileSync(resolve(cache, '..', 'ui-git-path.txt'), git.stdout.trim());
+
+  // XCTest cannot create executable fixtures in the checkout.
+  const bin = resolve(cache, '..', 'ui-github-bin');
+  mkdirSync(bin, { recursive: true });
+  const source = resolve(repositoryRoot, 'apps/macos/CodeVetterUITests/fixtures/github-ci.c');
+  const mock = spawn(
+    '/usr/bin/xcrun',
+    ['clang', '-Wall', '-Wextra', '-Werror', source, '-o', resolve(bin, 'gh')],
+    {
+      cwd: repositoryRoot,
+      stdio: 'inherit',
+    }
+  );
+  if (mock.error) throw mock.error;
+  if (mock.status !== 0)
+    throw new Error('Could not build the GitHub desktop qualification fixture.');
 }
 
 export function runNativeChecks(options, spawn = spawnSync) {
@@ -236,7 +252,7 @@ export function runNativeChecks(options, spawn = spawnSync) {
   for (const command of nativeCheckCommands(options, process.env)) {
     process.stdout.write(`\n[native] ${command.label}\n`);
     if (!command.backgroundSafe) {
-      prepareForegroundGit(spawn, cache);
+      prepareForegroundFixtures(spawn, cache);
       process.stdout.write(
         '[native] Foreground lane: CodeVetter and XCUITest may take focus until this command finishes.\n'
       );
