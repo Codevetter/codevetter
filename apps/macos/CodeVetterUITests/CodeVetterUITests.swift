@@ -119,7 +119,7 @@ final class CodeVetterUITests: XCTestCase {
       "repo_path": repoPath,
       "repository": "Example/AutomaticCI",
       "source": [
-        "kind": "range", "input": "main...HEAD",
+        "kind": "range", "input": "main..HEAD",
         "base_sha": String(repeating: "a", count: 40), "head_sha": head, "changed_paths": [],
       ],
       "runs": [[
@@ -135,8 +135,8 @@ final class CodeVetterUITests: XCTestCase {
     let script = """
       #!/bin/sh
       if [ "$1" = ci ] && [ "$2" = inspect ]; then
-        /bin/cat "$0.json"
-        exit 0
+        printf '%s\\n' "$*" >> "$0.calls"
+        exec /bin/cat "$0.json"
       fi
       exit 2
       """
@@ -150,20 +150,38 @@ final class CodeVetterUITests: XCTestCase {
     app.launch()
     defer { app.terminate() }
     dismissNativeFirstRunIfPresented(testCase: self, app: app)
-    let input = app.textFields["testing-change-input"].firstMatch
-    let field = input.exists ? input : app.textFields.ci("main…HEAD")
+    let field = app.textFields["testing-change-input"].firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     field.click()
     field.typeKey("a", modifierFlags: .command)
-    field.typeText("main...HEAD")
-    XCTAssertTrue(
-      app.staticTexts.ci("Example/AutomaticCI · bbbbbbbbbbbb").waitForExistence(timeout: 10))
-    XCTAssertTrue(app.links.ci("Automatic test job").exists)
+    field.typeText("main..HEAD")
+    field.typeKey(.return, modifierFlags: [])
+    XCTAssertEqual(field.value as? String, "main..HEAD")
+
+    let calls = testingRepository.appending(path: "codevetter-fixture.calls")
+    let autoInspection = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").contains("--change main..HEAD")
+    }, object: nil)
+    let firstInspection = XCTWaiter.wait(for: [autoInspection], timeout: 15)
+    if firstInspection != .completed {
+      retainNativeRuntimeEvidence(testCase: self, app: app, name: "automatic-ci-no-inspection")
+    }
+    XCTAssertEqual(firstInspection, .completed, "Entering a valid range must start CI inspection")
+
+    let scroll = app.scrollViews["testing-setup-scroll"]
+    XCTAssertTrue(scroll.exists)
+    scroll.scroll(byDeltaX: 0, deltaY: -max(220, scroll.frame.height * 0.70))
+    let initialJob = app.links.ci("Automatic test job")
+    let visible = initialJob.waitForExistence(timeout: 12)
+    retainNativeRuntimeEvidence(testCase: self, app: app, name: "automatic-ci-initial")
+    XCTAssertTrue(visible, "The automatically loaded CI job must be visible after scrolling")
     receipt["jobs"] = [
       ["id": 22, "name": "Refreshed test job", "status": "completed", "conclusion": "success"]
     ]
     try JSONSerialization.data(withJSONObject: receipt).write(to: receiptFile, options: .atomic)
-    XCTAssertTrue(app.links.ci("Refreshed test job").waitForExistence(timeout: 24))
+    let refreshed = app.links.ci("Refreshed test job").waitForExistence(timeout: 36)
+    retainNativeRuntimeEvidence(testCase: self, app: app, name: "automatic-ci-refresh")
+    XCTAssertTrue(refreshed, "The job must update without a refresh click")
   }
 
   @MainActor

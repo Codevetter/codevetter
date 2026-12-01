@@ -280,6 +280,7 @@ struct PremiumTestingView: View {
         .frame(maxWidth: 760, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .top)
       }
+      .accessibilityIdentifier("testing-setup-scroll")
       Rectangle().fill(EvidenceStyle.separator).frame(height: 1)
       testingActionBar
     }
@@ -468,7 +469,7 @@ struct PremiumTestingView: View {
 
   private var changePlaceholder: String {
     switch model.testingChangeKind {
-    case .range: "main…HEAD"
+    case .range: "main...HEAD"
     case .pullRequest: "https://github.com/owner/repo/pull/42"
     }
   }
