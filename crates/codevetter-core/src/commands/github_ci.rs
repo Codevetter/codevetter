@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::path::Path;
 
 use super::trex_preview::{
-    parse_owner_repo, require_sha, resolve_scope_change, run_bounded_command, TrexSourceReceipt,
+    parse_owner_repo, require_sha, resolve_ci_change, run_bounded_command, TrexSourceReceipt,
 };
 
 const SCHEMA: &str = "codevetter.github-ci/v1";
@@ -33,6 +33,7 @@ pub struct CiReceipt {
     pub test_workflow: Option<String>,
     pub runs: Vec<CiRun>,
     pub jobs: Vec<CiJob>,
+    pub jobs_issue: Option<&'static str>,
     pub jobs_run_id: Option<u64>,
     pub can_retry: bool,
     pub action_run_id: Option<u64>,
@@ -101,7 +102,7 @@ pub async fn run_ci(repo: &Path, change: &str, action: CiAction) -> Result<CiRec
         .ok_or("The selected repository needs a GitHub origin.")?;
     let repository = format!("{owner}/{name}");
     let endpoint = format!("repos/{repository}");
-    let source = resolve_scope_change(repo_path, change).await?;
+    let source = resolve_ci_change(repo_path, change).await?;
     let policy = load_policy(repo_path, &endpoint).await;
     let watched_run_id = match action {
         CiAction::Inspect { run_id } => run_id,
@@ -145,15 +146,18 @@ pub async fn run_ci(repo: &Path, change: &str, action: CiAction) -> Result<CiRec
     };
     let jobs_run_id = selected.map(|run| run.id);
     let can_retry = selected.is_some_and(|run| policy.as_ref().is_some_and(|p| p.can_retry(run)));
-    let jobs = if let Some(run) = selected {
+    let (jobs, jobs_issue) = if let Some(run) = selected {
         let jobs: Result<JobList, _> = github_get(
             repo_path,
             &format!("{endpoint}/actions/runs/{}/jobs?per_page=20", run.id),
         )
         .await;
-        jobs.map(|list| list.jobs).unwrap_or_default()
+        match jobs {
+            Ok(list) => (list.jobs, None),
+            Err(_) => (Vec::new(), Some("Could not load jobs for this GitHub run.")),
+        }
     } else {
-        Vec::new()
+        (Vec::new(), None)
     };
     Ok(CiReceipt {
         schema_version: SCHEMA,
@@ -163,6 +167,7 @@ pub async fn run_ci(repo: &Path, change: &str, action: CiAction) -> Result<CiRec
         test_workflow: policy.map(|p| p.workflow),
         runs,
         jobs,
+        jobs_issue,
         jobs_run_id,
         can_retry,
         action_run_id,

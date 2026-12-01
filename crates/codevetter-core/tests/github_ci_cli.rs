@@ -61,6 +61,7 @@ case "$*" in
     printf '%s' '{"workflow_run_id":73}' ;;
   *"POST repos/example/project/actions/runs/73/rerun-failed-jobs")
     printf '%s\n' retried >> "$FIXTURE_WRITES" ;;
+  */pulls/1) printf '{"base":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"head":{"sha":"%s"},"commits":99999,"changed_files":99999}' "$FIXTURE_HEAD" ;;
   */actions/runs?head_sha=*) printf '%s' '{"workflow_runs":[]}' ;;
   */actions/runs/73/jobs*) printf '%s' '{"jobs":[]}' ;;
   */actions/runs/73)
@@ -142,4 +143,28 @@ esac
         String::from_utf8_lossy(&retried.stderr)
     );
     assert!(fs::read_to_string(&calls).unwrap().ends_with("retried\n"));
+    let prior_writes = fs::read_to_string(&calls).unwrap();
+    let inspected = Command::new(env!("CARGO_BIN_EXE_codevetter"))
+        .current_dir(&repo)
+        .env("PATH", &path)
+        .env("FIXTURE_HEAD", &head)
+        .env("FIXTURE_WRITES", &calls)
+        .args([
+            "ci",
+            "inspect",
+            "--change",
+            "https://github.com/example/project/pull/1",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        inspected.status.success(),
+        "{}",
+        String::from_utf8_lossy(&inspected.stderr)
+    );
+    let receipt: Value = serde_json::from_slice(&inspected.stdout).unwrap();
+    assert_eq!(receipt["source"]["head_sha"], head);
+    assert_eq!(receipt["source"]["changed_paths"], serde_json::json!([]));
+    assert_eq!(fs::read_to_string(&calls).unwrap(), prior_writes);
 }

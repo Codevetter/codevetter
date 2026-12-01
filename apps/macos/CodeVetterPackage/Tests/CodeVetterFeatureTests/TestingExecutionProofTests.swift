@@ -14,6 +14,20 @@ struct TestingExecutionProofTests {
     #expect(job.outcome == "No runner assigned")
   }
 
+  @Test
+  func onlyCompleteChangeInputsStartAutomaticTracking() {
+    let range = TestingExecutionContext(repositoryPath: "/repo", changeKind: .range, change: "main...")
+    let complete = TestingExecutionContext(repositoryPath: "/repo", changeKind: .range, change: "main...HEAD")
+    let incompletePR = TestingExecutionContext(
+      repositoryPath: "/repo", changeKind: .pullRequest, change: "https://github.com/org/repo/pull")
+    let pr = TestingExecutionContext(
+      repositoryPath: "/repo", changeKind: .pullRequest, change: "https://github.com/org/repo/pull/483")
+    #expect(!range.available)
+    #expect(complete.available)
+    #expect(!incompletePR.available)
+    #expect(pr.available)
+  }
+
   @MainActor
   @Test
   func renderRepositoryChecksWithDogfoodReceipts() throws {

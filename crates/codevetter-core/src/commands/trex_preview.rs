@@ -176,7 +176,7 @@ pub async fn execute_trex_preview(
     let preview_url = parse_preview_url(&input.preview_url)?;
     let source = match input.change_kind {
         TrexChangeKind::PullRequest => {
-            resolve_pull_request(&input.repo_path, input.change.trim()).await?
+            resolve_pull_request(&input.repo_path, input.change.trim(), true).await?
         }
         TrexChangeKind::Range => resolve_range(&input.repo_path, input.change.trim()).await?,
     };
@@ -570,7 +570,11 @@ fn parse_preview_url(value: &str) -> Result<String, String> {
     Ok(url.to_string().trim_end_matches('/').to_string())
 }
 
-async fn resolve_pull_request(repo_path: &str, value: &str) -> Result<TrexSourceReceipt, String> {
+async fn resolve_pull_request(
+    repo_path: &str,
+    value: &str,
+    include_diff: bool,
+) -> Result<TrexSourceReceipt, String> {
     let parsed = parse_pull_request_url(value)?;
     let remote = run_bounded_command("git", &["remote", "get-url", "origin"], repo_path).await?;
     if !remote.status_success {
@@ -603,6 +607,17 @@ async fn resolve_pull_request(repo_path: &str, value: &str) -> Result<TrexSource
         .map_err(|_| "GitHub returned an invalid pull request response.".to_string())?;
     let base_sha = require_sha(&pull.base.sha)?;
     let head_sha = require_sha(&pull.head.sha)?;
+    if !include_diff {
+        return Ok(TrexSourceReceipt {
+            kind: TrexChangeKind::PullRequest,
+            input: parsed.canonical_url,
+            base_sha,
+            head_sha,
+            commits: Vec::new(),
+            changed_paths: Vec::new(),
+        });
+    }
+
     if pull.commits > MAX_COMMITS {
         return Err(format!(
             "The pull request exceeds the {MAX_COMMITS}-commit verification bound."
@@ -676,7 +691,18 @@ pub async fn resolve_scope_change(
     value: &str,
 ) -> Result<TrexSourceReceipt, String> {
     if value.starts_with("https://") {
-        resolve_pull_request(repo_path, value).await
+        resolve_pull_request(repo_path, value, true).await
+    } else {
+        resolve_range(repo_path, value).await
+    }
+}
+
+pub(super) async fn resolve_ci_change(
+    repo_path: &str,
+    value: &str,
+) -> Result<TrexSourceReceipt, String> {
+    if value.starts_with("https://") {
+        resolve_pull_request(repo_path, value, false).await
     } else {
         resolve_range(repo_path, value).await
     }

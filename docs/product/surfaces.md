@@ -195,14 +195,16 @@ latency or foreground interaction qualification.
 
 ### Repository checks in Testing
 
-Select a Git range or pull request, then use **Plan tests** and **Run tests**.
+Select a Git range or pull request to load a test plan automatically. Use
+**Run tests** to execute the plan. Matching saved runs can be reopened in Runs.
 The plan shows changed tests and tests linked to changed source, including eligible
 unchanged base-revision tests. Files without a supported test match stay uncovered.
 The local checkout must be clean and at the selected head. Tests-only runs are saved in
 Runs and skip model review and performance.
 
-**Load CI** shows GitHub Actions runs on the selected commit using authenticated
-GitHub CLI. A repository can enable **Run CI** and failed PR-job retries by
+Testing loads GitHub Actions runs for the selected commit and refreshes them
+while the Testing view is open. It uses authenticated GitHub CLI. The repository’s
+existing workflow events start CI in GitHub. A repository can enable **Run CI** and failed PR-job retries by
 committing `.github/codevetter-ci.json` on its default branch with a single
 `workflow` filename, such as `{"workflow":"ci.yml"}`. Declare a test workflow
 whose manual-run defaults only run tests. CodeVetter checks the selected workflow

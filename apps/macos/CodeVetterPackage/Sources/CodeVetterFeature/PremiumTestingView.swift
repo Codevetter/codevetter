@@ -139,6 +139,7 @@ struct PremiumTestingView: View {
               placeholder: changePlaceholder,
               text: $model.testingChange
             )
+            .accessibilityIdentifier("testing-change-input")
           }
 
           let context = TestingExecutionContext(
@@ -146,7 +147,7 @@ struct PremiumTestingView: View {
             changeKind: model.testingChangeKind,
             change: model.testingChange.trimmingCharacters(in: .whitespacesAndNewlines)
           )
-          TestingExecutionView(context: context)
+          TestingExecutionView(context: context) { model.openRun($0, repositoryScoped: true) }
             .id(context)
 
           VStack(alignment: .leading, spacing: 5) {
