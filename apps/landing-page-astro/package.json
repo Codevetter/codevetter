@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@astrojs/react": "7.1.2",
-    "@astrojs/sitemap": "^3.7.4",
+    "@astrojs/sitemap": "^3.7.6",
     "@saas-maker/motion": "github:sass-maker/ui-library#v0.1.18&path:/packages/motion",
     "@saas-maker/templates": "github:sass-maker/ui-library#v0.1.18&path:/packages/templates",
     "@saas-maker/ui": "github:sass-maker/ui-library#v0.1.18&path:/packages/ui",
