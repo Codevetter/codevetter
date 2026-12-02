@@ -6,6 +6,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use base64::{engine::general_purpose, Engine as _};
+use chromiumoxide::cdp::browser_protocol::fetch::{
+    ContinueRequestParams, EventRequestPaused, FailRequestParams,
+};
+use chromiumoxide::cdp::browser_protocol::network::ErrorReason;
 use chromiumoxide::cdp::browser_protocol::page::{
     CaptureScreenshotFormat, CaptureScreenshotParams,
 };
@@ -15,6 +19,10 @@ use chromiumoxide::cdp::js_protocol::runtime::{
 use chromiumoxide::{Browser as Cdp, BrowserConfig, Page};
 use futures::StreamExt;
 use serde::Deserialize;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
 use tokio::task::JoinHandle;
 
 pub const DEFAULT_MAX_ELEMENTS: usize = 80;
@@ -36,6 +44,9 @@ pub struct Browser {
     inner: Cdp,
     page: Page,
     handler: JoinHandle<()>,
+    request_guard: Option<JoinHandle<()>>,
+    blocked_requests: Arc<AtomicUsize>,
+    interception_errors: Arc<AtomicUsize>,
     profile_dir: PathBuf,
 }
 
@@ -81,6 +92,7 @@ pub struct GenericPageSmoke {
     pub body_visible: bool,
     pub response_status: Option<u16>,
     pub console_errors: Vec<String>,
+    pub blocked_requests: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -140,6 +152,14 @@ fn extract_elements_js(max_elements: usize) -> String {
 
 impl Browser {
     pub async fn launch() -> Result<Self, String> {
+        Self::launch_with_policy(None).await
+    }
+
+    pub async fn launch_with_origin_guard(origin: reqwest::Url) -> Result<Self, String> {
+        Self::launch_with_policy(Some(origin)).await
+    }
+
+    async fn launch_with_policy(allowed_origin: Option<reqwest::Url>) -> Result<Self, String> {
         // Unique profile dir per launch so concurrent Browser instances (e.g.
         // multiple agent runs queued back-to-back, or parallel test threads)
         // don't deadlock on chromiumoxide's default singleton lock.
@@ -148,12 +168,15 @@ impl Browser {
         std::fs::create_dir_all(&profile_dir)
             .map_err(|e| format!("create profile dir {profile_dir:?}: {e}"))?;
 
-        let config = BrowserConfig::builder()
-            .user_data_dir(&profile_dir)
+        let mut builder = BrowserConfig::builder().user_data_dir(&profile_dir);
+        if allowed_origin.is_some() {
+            builder = builder.arg("--no-proxy-server").enable_request_intercept();
+        }
+        let config = builder
             .build()
             .map_err(|e| format!("BrowserConfig build failed: {e}"))?;
 
-        let (inner, mut handler) = match Cdp::launch(config).await {
+        let (mut inner, mut handler) = match Cdp::launch(config).await {
             Ok(launched) => launched,
             Err(error) => {
                 let _ = std::fs::remove_dir_all(&profile_dir);
@@ -172,10 +195,60 @@ impl Browser {
             .await
             .map_err(|e| format!("Failed to open new page: {e}"))?;
 
+        let blocked_requests = Arc::new(AtomicUsize::new(0));
+        let interception_errors = Arc::new(AtomicUsize::new(0));
+        let request_guard = if let Some(origin) = allowed_origin {
+            let mut requests = match page.event_listener::<EventRequestPaused>().await {
+                Ok(requests) => requests,
+                Err(error) => {
+                    let _ = inner.close().await;
+                    handler_task.abort();
+                    let _ = tokio::fs::remove_dir_all(&profile_dir).await;
+                    return Err(format!("listen for browser requests: {error}"));
+                }
+            };
+            let guard_page = page.clone();
+            let blocked = blocked_requests.clone();
+            let errors = interception_errors.clone();
+            Some(tokio::spawn(async move {
+                while let Some(event) = requests.next().await {
+                    let failed = if loopback_request_allowed(
+                        &event.request.url,
+                        &event.request.method,
+                        &origin,
+                    ) {
+                        guard_page
+                            .execute(ContinueRequestParams::new(event.request_id.clone()))
+                            .await
+                            .is_err()
+                    } else {
+                        blocked.fetch_add(1, Ordering::Relaxed);
+                        guard_page
+                            .execute(FailRequestParams::new(
+                                event.request_id.clone(),
+                                ErrorReason::BlockedByClient,
+                            ))
+                            .await
+                            .is_err()
+                    };
+                    if failed {
+                        // Chrome can cancel an individual paused request. Continue enforcing
+                        // the policy for later requests and invalidate this route's evidence.
+                        errors.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            }))
+        } else {
+            None
+        };
+
         Ok(Self {
             inner,
             page,
             handler: handler_task,
+            request_guard,
+            blocked_requests,
+            interception_errors,
             profile_dir,
         })
     }
@@ -252,6 +325,8 @@ impl Browser {
     }
 
     pub async fn generic_page_smoke(&self, url: &str) -> Result<GenericPageSmoke, String> {
+        let blocked_before = self.blocked_requests.load(Ordering::Relaxed);
+        let errors_before = self.interception_errors.load(Ordering::Relaxed);
         let mut console_events = self
             .page
             .event_listener::<EventConsoleApiCalled>()
@@ -339,6 +414,14 @@ JSON.stringify((() => {
             .await
             .map_err(|error| format!("page.get_title() failed: {error}"))?
             .unwrap_or_default();
+        if self
+            .request_guard
+            .as_ref()
+            .is_some_and(JoinHandle::is_finished)
+            || self.interception_errors.load(Ordering::Relaxed) != errors_before
+        {
+            return Err("Browser request interception could not verify this route.".into());
+        }
         Ok(GenericPageSmoke {
             final_url,
             title,
@@ -346,6 +429,10 @@ JSON.stringify((() => {
             body_visible: probe.body_visible,
             response_status: probe.response_status,
             console_errors,
+            blocked_requests: self
+                .blocked_requests
+                .load(Ordering::Relaxed)
+                .saturating_sub(blocked_before),
         })
     }
 
@@ -405,9 +492,24 @@ JSON.stringify((() => {
             .map(|_| ())
             .map_err(|error| format!("close Chrome: {error}"));
         self.handler.abort();
+        if let Some(request_guard) = self.request_guard.take() {
+            request_guard.abort();
+        }
         let _ = tokio::fs::remove_dir_all(&self.profile_dir).await;
         close_result
     }
+}
+
+fn loopback_request_allowed(raw_url: &str, method: &str, pinned_origin: &reqwest::Url) -> bool {
+    if !matches!(method, "GET" | "HEAD") {
+        return false;
+    }
+    reqwest::Url::parse(raw_url).is_ok_and(|candidate| {
+        candidate.scheme() == pinned_origin.scheme()
+            && candidate.origin() == pinned_origin.origin()
+            && candidate.username().is_empty()
+            && candidate.password().is_none()
+    })
 }
 
 fn format_console_arguments(arguments: &[RemoteObject]) -> String {
@@ -427,6 +529,102 @@ fn format_console_arguments(arguments: &[RemoteObject]) -> String {
         message = "Console error without serializable arguments.".into();
     }
     bounded_text(message)
+}
+
+#[cfg(test)]
+mod loopback_policy_tests {
+    use super::*;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    #[test]
+    fn browser_policy_allows_only_safe_methods_on_the_pinned_origin() {
+        let origin = reqwest::Url::parse("http://127.0.0.1:41880/").unwrap();
+        assert!(loopback_request_allowed(
+            "http://127.0.0.1:41880/page",
+            "GET",
+            &origin
+        ));
+        assert!(loopback_request_allowed(
+            "http://127.0.0.1:41880/health",
+            "HEAD",
+            &origin
+        ));
+        assert!(!loopback_request_allowed(
+            "http://127.0.0.2:41880/page",
+            "GET",
+            &origin
+        ));
+        assert!(!loopback_request_allowed(
+            "http://127.0.0.1:41881/page",
+            "GET",
+            &origin
+        ));
+        assert!(!loopback_request_allowed(
+            "http://user@127.0.0.1:41880/page",
+            "GET",
+            &origin
+        ));
+        assert!(!loopback_request_allowed(
+            "http://127.0.0.1:41880/update",
+            "POST",
+            &origin
+        ));
+        assert!(!loopback_request_allowed(
+            "https://127.0.0.1:41880/page",
+            "GET",
+            &origin
+        ));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires installed headless Chrome"]
+    async fn loopback_browser_reports_blocks_for_the_affected_route_only() {
+        let preview = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let outside = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let preview_address = preview.local_addr().unwrap();
+        let outside_address = outside.local_addr().unwrap();
+        let preview_task = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = preview.accept().await {
+                tokio::spawn(async move {
+                    let mut request = [0; 4096];
+                    let length = stream.read(&mut request).await.unwrap();
+                    let path = String::from_utf8_lossy(&request[..length]);
+                    let body = if path.starts_with("GET /guarded ") {
+                        format!(
+                            "<p>Synthetic preview</p><img src=\"http://{outside_address}/pixel\">"
+                        )
+                    } else {
+                        "<p>Synthetic clean preview</p>".into()
+                    };
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes()).await;
+                });
+            }
+        });
+        let base = format!("http://{preview_address}");
+        let origin = reqwest::Url::parse(&base).unwrap();
+        let browser = Browser::launch_with_origin_guard(origin).await.unwrap();
+        let guarded = browser.generic_page_smoke(&format!("{base}/guarded")).await;
+        let clean = browser.generic_page_smoke(&format!("{base}/clean")).await;
+        browser.close().await.unwrap();
+        preview_task.abort();
+
+        assert!(guarded.unwrap().blocked_requests >= 1);
+        let clean = clean.unwrap();
+        assert!(clean.body_visible && clean.body_text_present);
+        assert_eq!(clean.blocked_requests, 0);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), outside.accept())
+                .await
+                .is_err()
+        );
+    }
 }
 
 fn bounded_text(mut value: String) -> String {

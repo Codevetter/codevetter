@@ -31,6 +31,7 @@ const MAX_CHANGED_PATHS: usize = 500;
 const MAX_COMMITS: usize = 500;
 const MAX_ROUTES: usize = 6;
 const MAX_LIMITATIONS: usize = 24;
+const MAX_PREVIEW_REDIRECTS: usize = 5;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const PREVIEW_TIMEOUT: Duration = Duration::from_secs(20);
 const REVISION_HEADERS: [&str; 5] = [
@@ -54,6 +55,10 @@ pub struct TrexPreviewRunInput {
     pub change_kind: TrexChangeKind,
     pub change: String,
     pub preview_url: String,
+    /// Restrict preview probing and browser traffic to the input's exact
+    /// numeric loopback origin. Existing callers retain the normal policy.
+    #[serde(default)]
+    pub loopback_only: bool,
     #[serde(default)]
     pub target_route: Option<String>,
     #[serde(default)]
@@ -108,6 +113,8 @@ pub struct TrexPreviewReceipt {
     pub schema_version: u32,
     pub run_id: String,
     pub repo_path: String,
+    #[serde(default)]
+    pub loopback_only: bool,
     pub source: TrexSourceReceipt,
     pub preview: TrexPreviewIdentity,
     pub routes: Vec<TrexPreviewRoute>,
@@ -171,9 +178,16 @@ pub async fn execute_trex_preview(
     app_data_dir: PathBuf,
     app: Option<AppHandle>,
 ) -> Result<TrexPreviewReceipt, String> {
+    if input.loopback_only && input.change_kind != TrexChangeKind::Range {
+        return Err("Loopback-only verification requires a local Git range.".into());
+    }
     let started = Instant::now();
     validate_repo_path(&input.repo_path).await?;
     let preview_url = parse_preview_url(&input.preview_url)?;
+    let pinned_origin = input
+        .loopback_only
+        .then(|| parse_loopback_origin(&preview_url))
+        .transpose()?;
     let source = match input.change_kind {
         TrexChangeKind::PullRequest => {
             resolve_pull_request(&input.repo_path, input.change.trim(), true).await?
@@ -186,7 +200,8 @@ pub async fn execute_trex_preview(
         input.target_route.as_deref(),
         input.target_goal.as_deref(),
     )?;
-    let preview = probe_preview_identity(&preview_url, &source.head_sha).await?;
+    let preview =
+        probe_preview_identity(&preview_url, &source.head_sha, pinned_origin.as_ref()).await?;
     let run_id = format!("trex-preview-{}", uuid::Uuid::new_v4());
     let artifact_dir = app_data_dir.join("synthetic-qa").join(&run_id);
 
@@ -198,6 +213,7 @@ pub async fn execute_trex_preview(
             &routes,
             &input.repo_path,
             &artifact_dir,
+            pinned_origin.as_ref(),
         )
         .await;
         journeys = execution.journeys;
@@ -225,6 +241,7 @@ pub async fn execute_trex_preview(
         schema_version: 1,
         run_id,
         repo_path: input.repo_path,
+        loopback_only: input.loopback_only,
         source,
         preview,
         routes,
@@ -260,7 +277,14 @@ async fn run_preview_journeys(
     routes: &[TrexPreviewRoute],
     repo_path: &str,
     _artifact_dir: &Path,
+    pinned_origin: Option<&reqwest::Url>,
 ) -> JourneyExecution {
+    if pinned_origin.is_some() {
+        return JourneyExecution {
+            journeys: Vec::new(),
+            error: Some("Loopback-only verification requires the direct browser adapter.".into()),
+        };
+    }
     let Some(app) = app else {
         return JourneyExecution {
             journeys: Vec::new(),
@@ -318,8 +342,13 @@ async fn run_preview_journeys(
     routes: &[TrexPreviewRoute],
     _repo_path: &str,
     artifact_dir: &Path,
+    pinned_origin: Option<&reqwest::Url>,
 ) -> JourneyExecution {
-    let browser = match Browser::launch().await {
+    let browser_result = match pinned_origin {
+        Some(origin) => Browser::launch_with_origin_guard(origin.clone()).await,
+        None => Browser::launch().await,
+    };
+    let browser = match browser_result {
         Ok(browser) => browser,
         Err(error) => {
             return JourneyExecution {
@@ -339,11 +368,35 @@ async fn run_preview_journeys(
                 let response_failed = smoke
                     .response_status
                     .is_some_and(|status| !(200..400).contains(&status));
+                let final_url_matches_origin = pinned_origin.is_none_or(|origin| {
+                    reqwest::Url::parse(&smoke.final_url)
+                        .is_ok_and(|final_url| same_preview_origin(&final_url, origin))
+                });
                 let pass = smoke.body_visible
                     && smoke.body_text_present
                     && !response_failed
+                    && final_url_matches_origin
+                    && smoke.blocked_requests == 0
                     && smoke.console_errors.is_empty();
                 let mut failures = Vec::new();
+                if !final_url_matches_origin {
+                    failures.push("browser left the pinned loopback origin".to_string());
+                    execution_error.get_or_insert_with(|| {
+                        "Browser left the pinned loopback origin; verification could not execute within scope.".into()
+                    });
+                }
+                if smoke.blocked_requests > 0 {
+                    failures.push(format!(
+                        "loopback policy blocked {} nonmatching browser request(s)",
+                        smoke.blocked_requests
+                    ));
+                    execution_error.get_or_insert_with(|| {
+                        format!(
+                            "Loopback policy blocked {} nonmatching browser request(s); verification could not execute within the pinned origin.",
+                            smoke.blocked_requests
+                        )
+                    });
+                }
                 if !smoke.body_visible {
                     failures.push("page body was not visible".to_string());
                 }
@@ -568,6 +621,33 @@ fn parse_preview_url(value: &str) -> Result<String, String> {
     }
     url.set_fragment(None);
     Ok(url.to_string().trim_end_matches('/').to_string())
+}
+
+fn parse_loopback_origin(value: &str) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(value)
+        .map_err(|_| "Loopback-only previews must use a numeric loopback IP origin.".to_string())?;
+    let host = url.host_str().and_then(|host| {
+        host.trim_matches(['[', ']'])
+            .parse::<std::net::IpAddr>()
+            .ok()
+    });
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || !host.is_some_and(|address| address.is_loopback())
+    {
+        return Err(
+            "Loopback-only previews require a credential-free HTTP(S) numeric loopback origin without a query.".into(),
+        );
+    }
+    Ok(url)
+}
+
+fn same_preview_origin(candidate: &reqwest::Url, pinned: &reqwest::Url) -> bool {
+    candidate.origin() == pinned.origin()
+        && candidate.username().is_empty()
+        && candidate.password().is_none()
 }
 
 async fn resolve_pull_request(
@@ -916,11 +996,31 @@ fn route_from_segments(value: &str) -> RouteDerivation {
 async fn probe_preview_identity(
     preview_url: &str,
     head_sha: &str,
+    pinned_origin: Option<&reqwest::Url>,
 ) -> Result<TrexPreviewIdentity, String> {
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::limited(5))
+    let redirect_policy = if let Some(origin) = pinned_origin {
+        let origin = origin.clone();
+        reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() >= MAX_PREVIEW_REDIRECTS {
+                attempt.error("loopback policy stopped after too many preview redirects")
+            } else if same_preview_origin(attempt.url(), &origin) {
+                attempt.follow()
+            } else {
+                attempt
+                    .error("loopback policy rejected a redirect outside the pinned preview origin")
+            }
+        })
+    } else {
+        reqwest::redirect::Policy::limited(5)
+    };
+    let mut client_builder = reqwest::Client::builder()
+        .redirect(redirect_policy)
         .timeout(PREVIEW_TIMEOUT)
-        .user_agent("CodeVetter/T-Rex-preview")
+        .user_agent("CodeVetter/T-Rex-preview");
+    if pinned_origin.is_some() {
+        client_builder = client_builder.no_proxy();
+    }
+    let client = client_builder
         .build()
         .map_err(|_| "T-Rex could not initialize the preview identity probe.".to_string())?;
     let response = client
@@ -933,6 +1033,9 @@ async fn probe_preview_identity(
             "The preview returned HTTP {} before browser verification.",
             response.status()
         ));
+    }
+    if pinned_origin.is_some_and(|origin| !same_preview_origin(response.url(), origin)) {
+        return Err("Loopback policy rejected a preview outside the pinned origin.".into());
     }
     let final_url = response.url().to_string().trim_end_matches('/').to_string();
     Ok(classify_preview_headers(
@@ -1283,6 +1386,8 @@ mod tests {
     use super::*;
     use reqwest::header::{HeaderMap, HeaderValue};
     use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
     fn sha(character: char) -> String {
         std::iter::repeat_n(character, 40).collect()
@@ -1350,6 +1455,58 @@ mod tests {
         );
         assert!(parse_preview_url("https://user:pass@example.com").is_err());
         assert!(parse_preview_url("file:///tmp/index.html").is_err());
+    }
+
+    #[test]
+    fn loopback_mode_pins_only_numeric_loopback_origins() {
+        let origin = parse_loopback_origin("http://127.0.0.1:41880/").expect("loopback origin");
+        assert!(parse_loopback_origin("http://[::1]:41880/").is_ok());
+        assert!(same_preview_origin(
+            &reqwest::Url::parse("http://127.0.0.1:41880/next").unwrap(),
+            &origin
+        ));
+        assert!(!same_preview_origin(
+            &reqwest::Url::parse("http://127.0.0.2:41880/next").unwrap(),
+            &origin
+        ));
+        assert!(!same_preview_origin(
+            &reqwest::Url::parse("http://127.0.0.1:41881/next").unwrap(),
+            &origin
+        ));
+        assert!(parse_loopback_origin("http://localhost:41880/").is_err());
+        assert!(parse_loopback_origin("https://preview.example.com/").is_err());
+        assert!(parse_loopback_origin("http://127.0.0.1:41880/?token=secret").is_err());
+        assert!(parse_loopback_origin("http://user@127.0.0.1:41880/").is_err());
+    }
+
+    #[tokio::test]
+    async fn loopback_probe_rejects_cross_origin_redirect_before_following() {
+        let redirect_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let redirect_addr = redirect_listener.local_addr().unwrap();
+        let target_addr = target_listener.local_addr().unwrap();
+
+        let redirect_task = tokio::spawn(async move {
+            let (mut stream, _) = redirect_listener.accept().await.unwrap();
+            let mut request = [0; 2048];
+            let _ = stream.read(&mut request).await.unwrap();
+            let response = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://{target_addr}/outside\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        });
+        let target_hit = tokio::spawn(async move {
+            tokio::time::timeout(Duration::from_millis(300), target_listener.accept())
+                .await
+                .is_ok()
+        });
+
+        let url = format!("http://{redirect_addr}/");
+        let origin = reqwest::Url::parse(&url).unwrap();
+        let result = probe_preview_identity(&url, &sha('b'), Some(&origin)).await;
+        assert!(result.is_err());
+        assert!(!target_hit.await.unwrap());
+        redirect_task.await.unwrap();
     }
 
     #[test]
@@ -1505,6 +1662,7 @@ mod tests {
             schema_version: 1,
             run_id: "trex-preview-fixture".into(),
             repo_path: "/tmp/fixture".into(),
+            loopback_only: false,
             source: TrexSourceReceipt {
                 kind: TrexChangeKind::Range,
                 input: "main..HEAD".into(),
