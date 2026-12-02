@@ -97,7 +97,7 @@ pub(crate) fn tool_definitions() -> Vec<Tool> {
         ),
         (
             "qa_workspace_inspect",
-            "Inspect secret-safe saved QA workflows, discovered Playwright specs, and optional post-fix rerun setup without executing browser or project code",
+            "Inspect secret-safe saved QA workflows, discovered Playwright specs, optional post-fix rerun setup, and recent T-Rex preview runs without executing browser or project code",
             &[],
         ),
         (
@@ -107,7 +107,7 @@ pub(crate) fn tool_definitions() -> Vec<Tool> {
         ),
         (
             "verification_get_receipt",
-            "Read one canonical persisted local-check receipt in this authorized repository scope without executing verification",
+            "Read one saved local-check or T-Rex preview receipt in this authorized repository scope without executing verification",
             &["run_id"],
         ),
         (
@@ -305,6 +305,10 @@ fn input_schema(name: &str, required: &[&str]) -> Arc<JsonObject> {
             }
         }}),
     );
+    properties.insert(
+        "include_recent_previews".to_string(),
+        json!({"type": "boolean", "description": "Include up to ten recent saved T-Rex previews"}),
+    );
     let applicable = tool_fields(name).unwrap_or_default();
     properties.retain(|key, _| applicable.contains(&key.as_str()));
     Arc::new(
@@ -443,7 +447,7 @@ pub(crate) fn tool_fields(name: &str) -> Option<&'static [&'static str]> {
         "history_get_evidence" => &["ids"],
         "prepare_review" => &["task", "change"],
         "resolve_evidence_scope" => &["consumer", "scope_kind", "scope_value"],
-        "qa_workspace_inspect" => &["fix_completed_at"],
+        "qa_workspace_inspect" => &["fix_completed_at", "include_recent_previews"],
         "invocation_list" => &["task_id", "skill", "state", "assessment", "offset", "limit"],
         "verification_get_receipt" => &["run_id"],
         "review_list_manifests" => &["review_id", "limit", "cursor"],

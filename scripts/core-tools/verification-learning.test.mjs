@@ -5,10 +5,8 @@ import test from 'node:test';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
-test('verification learning executes Rust source, ledger, wording, and CLI acceptance', {
-  timeout: 490_000,
-}, async () => {
-  const result = await new Promise((resolve, reject) => {
+function runRustAcceptance(targets) {
+  return new Promise((resolve, reject) => {
     const child = spawn(
       'cargo',
       [
@@ -16,12 +14,7 @@ test('verification learning executes Rust source, ledger, wording, and CLI accep
         '--locked',
         '--manifest-path',
         'crates/codevetter-core/Cargo.toml',
-        '--features',
-        'browser-agent',
-        '--lib',
-        '--bin',
-        'codevetter',
-        'verification_learning',
+        ...targets,
       ],
       {
         cwd: root,
@@ -70,6 +63,19 @@ test('verification learning executes Rust source, ledger, wording, and CLI accep
       resolve({ code, signal, output });
     });
   });
+}
+
+test('verification learning executes Rust source, ledger, wording, and CLI acceptance', {
+  timeout: 490_000,
+}, async () => {
+  const result = await runRustAcceptance([
+    '--features',
+    'browser-agent',
+    '--lib',
+    '--bin',
+    'codevetter',
+    'verification_learning',
+  ]);
   assert.equal(result.code, 0, result.output);
   assert.equal(result.signal, null, result.output);
   const runs = [...result.output.matchAll(/test result: ok\. (\d+) passed;/g)].map((match) =>
@@ -83,4 +89,19 @@ test('verification learning executes Rust source, ledger, wording, and CLI accep
   for (const boundary of ['priority_', 'outcomes_', 'wording_', 'cli_']) {
     assert.ok(result.output.includes(`verification_learning_${boundary}`), result.output);
   }
+});
+
+test('saved T-Rex preview receipts stay in repository scope over stdio', {
+  timeout: 120_000,
+}, async () => {
+  const result = await runRustAcceptance([
+    '--test',
+    'mcp_stdio',
+    'saved_trex_previews_are_bounded_and_stay_in_repository_scope',
+    '--',
+    '--exact',
+  ]);
+  assert.equal(result.code, 0, result.output);
+  assert.equal(result.signal, null, result.output);
+  assert.match(result.output, /test result: ok\. 1 passed;[^\n]*/);
 });
