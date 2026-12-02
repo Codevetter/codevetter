@@ -66,8 +66,8 @@ use codevetter_core::commands::scenario_compiler_bridge::{
     ScenarioCompilerAction,
 };
 use codevetter_core::commands::session_retention::{
-    run_session_retention_operation, SessionRetentionOperation, SessionRetentionPolicy,
-    SessionRetentionReceipt,
+    checkpoint_after_graph_packing, run_session_retention_operation, SessionRetentionOperation,
+    SessionRetentionPolicy, SessionRetentionReceipt,
 };
 use codevetter_core::commands::structural_graph::{
     api::build_structural_graph_with_db, query::GraphDirection,
@@ -128,7 +128,7 @@ Usage:
   codevetter onboarding [--complete --default-adapter <codex|claude-code>] [--json]
   codevetter mcp --repo <path> [--index-history] [--index-graph] [--enable | --disable | --clear-audit] [--json]
   codevetter retention (--max-age-days <n> | --max-archive-mib <n>) [--json]
-  codevetter retention (--apply <plan-id> | --checkpoint [--vacuum]) [--json]
+  codevetter retention (--apply <plan-id> | --checkpoint [--pack-graphs [--graph-after <cursor>]] [--vacuum]) [--json]
   codevetter rubrics [--select <id> | --id <id> --name <name> --focus <text> --check <text>...] [--json]
   codevetter collect --range <base..head> --collector <name> [--collector <name> ...] [--rust-manifest <path>] [--rust-test <name>] [--advisory-db <path>] [--repo <path>] [--json]
   codevetter capabilities [--json | --schema]
@@ -426,6 +426,8 @@ struct RetentionArguments {
     max_archive_mib: Option<i64>,
     plan_id: Option<String>,
     vacuum: bool,
+    pack_graphs: bool,
+    graph_after: Option<String>,
     output: OutputMode,
 }
 
@@ -1222,13 +1224,43 @@ fn run_retention(arguments: RetentionArguments) -> Result<i32, String> {
     } else {
         None
     };
-    let receipt = run_session_retention_operation(
-        &mut connection,
-        arguments.operation,
-        policy,
-        arguments.plan_id.as_deref(),
-        arguments.vacuum,
-    )?;
+    let graph_packing = arguments
+        .pack_graphs
+        .then(|| {
+            codevetter_core::commands::structural_graph::pack_superseded_snapshots(
+                &connection,
+                arguments.graph_after.as_deref(),
+            )
+        })
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    let (receipt, failed) = if let Some(packing) = graph_packing {
+        let mut receipt = checkpoint_after_graph_packing(
+            &connection,
+            arguments.vacuum && packing.error.is_none(),
+        );
+        let result = receipt
+            .result
+            .as_mut()
+            .expect("checkpoint returns a result");
+        let failed = packing.error.is_some()
+            || result["audit_error"].is_string()
+            || result["checkpoint_error"].is_string();
+        result["graph_packing"] =
+            serde_json::to_value(packing).map_err(|error| error.to_string())?;
+        (receipt, failed)
+    } else {
+        (
+            run_session_retention_operation(
+                &mut connection,
+                arguments.operation,
+                policy,
+                arguments.plan_id.as_deref(),
+                arguments.vacuum,
+            )?,
+            false,
+        )
+    };
     match arguments.output {
         OutputMode::Json => println!(
             "{}",
@@ -1237,7 +1269,7 @@ fn run_retention(arguments: RetentionArguments) -> Result<i32, String> {
         ),
         OutputMode::Human => print!("{}", render_human_retention(&receipt)),
     }
-    Ok(0)
+    Ok(if failed { 2 } else { 0 })
 }
 
 fn render_human_retention(receipt: &SessionRetentionReceipt) -> String {
@@ -1261,6 +1293,8 @@ fn render_human_retention(receipt: &SessionRetentionReceipt) -> String {
                 result["checkpointed"].as_bool(),
                 result["vacuumed"].as_bool(),
             ) {
+                _ if result["checkpoint_error"].is_string() => "Session archive checkpoint failed",
+                _ if result["audit_error"].is_string() => "Session archive audit write failed",
                 (Some(false), Some(true)) => "Session archive compacted. Checkpoint deferred.",
                 (Some(false), _) => "Session archive checkpoint deferred",
                 _ => "Session archive checkpoint complete",
@@ -3074,6 +3108,8 @@ fn parse_retention(mut arguments: impl Iterator<Item = String>) -> Result<CliCom
     let mut plan_id = None;
     let mut checkpoint = false;
     let mut vacuum = false;
+    let mut pack_graphs = false;
+    let mut graph_after = None;
     let mut output = OutputMode::Human;
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
@@ -3086,6 +3122,8 @@ fn parse_retention(mut arguments: impl Iterator<Item = String>) -> Result<CliCom
             "--apply" => plan_id = Some(required_value(&mut arguments, "--apply")?),
             "--checkpoint" => checkpoint = true,
             "--vacuum" => vacuum = true,
+            "--pack-graphs" => pack_graphs = true,
+            "--graph-after" => graph_after = Some(required_value(&mut arguments, "--graph-after")?),
             "--json" => output = OutputMode::Json,
             "--help" | "-h" => return Ok(CliCommand::Help),
             _ => return Err(format!("unknown retention argument `{argument}`")),
@@ -3096,6 +3134,12 @@ fn parse_retention(mut arguments: impl Iterator<Item = String>) -> Result<CliCom
     }
     if vacuum && !checkpoint {
         return Err("--vacuum requires --checkpoint".into());
+    }
+    if pack_graphs && !checkpoint {
+        return Err("--pack-graphs requires --checkpoint".into());
+    }
+    if graph_after.is_some() && !pack_graphs {
+        return Err("--graph-after requires --pack-graphs".into());
     }
     let operation = if plan_id.is_some() {
         SessionRetentionOperation::Apply
@@ -3123,6 +3167,8 @@ fn parse_retention(mut arguments: impl Iterator<Item = String>) -> Result<CliCom
         max_archive_mib,
         plan_id,
         vacuum,
+        pack_graphs,
+        graph_after,
         output,
     }))
 }
