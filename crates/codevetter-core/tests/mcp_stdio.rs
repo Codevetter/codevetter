@@ -774,7 +774,18 @@ fn saved_trex_previews_are_bounded_and_stay_in_repository_scope() {
     let private_value = "fixture-private-preview-evidence";
     let foreign_repo = format!("{repo_path}-another");
     let mut saved_ids = Vec::new();
-    for index in 0..13 {
+    let mut sidecar = fixture.spawn_initialized();
+    let empty = sidecar.call_tool(
+        21,
+        "qa_workspace_inspect",
+        json!({"include_recent_previews": true}),
+    );
+    assert_eq!(
+        empty["result"]["structuredContent"]["data"]["data"]["recent_previews"],
+        json!([])
+    );
+
+    for index in 0..15 {
         let run_id = format!(
             "trex-preview-{}",
             uuid::Uuid::from_u128(0x17bc_912e_16d7_40f8_a48b_0000_0000_0000 + index)
@@ -782,9 +793,9 @@ fn saved_trex_previews_are_bounded_and_stay_in_repository_scope() {
         let stored_repo = if index == 12 {
             &foreign_repo
         } else {
-            &repo_path
+            repo_path
         };
-        // The second-to-last saved row has a payload copied from another scope.
+        // This saved row has a payload copied from another scope.
         let receipt_repo = if index == 11 {
             &foreign_repo
         } else {
@@ -804,6 +815,13 @@ fn saved_trex_previews_are_bounded_and_stay_in_repository_scope() {
             "limitations": [private_value],
             "summary": private_value
         });
+        let ran_at = match index {
+            0 => "2026-01-01T12:00:00+12:00".to_string(),
+            3 => "2026-01-01T00:00:12-01:00".to_string(),
+            _ => format!("2026-01-01T00:00:{index:02}Z"),
+        };
+        let duration = if index == 13 { -1 } else { 234 };
+        let verdict = if index == 14 { private_value } else { "failed" };
         fixture
             .connection
             .execute(
@@ -811,22 +829,23 @@ fn saved_trex_previews_are_bounded_and_stay_in_repository_scope() {
                     id, repo_path, source_kind, source_input, base_sha, head_sha,
                     preview_url, preview_identity, verdict, summary, receipt_json,
                     duration_ms, ran_at
-                ) VALUES (?1, ?2, 'range', ?3, ?4, ?4, ?3, 'verified', 'failed',
-                          ?3, ?5, 234, ?6)",
+                ) VALUES (?1, ?2, 'range', ?3, ?4, ?4, ?3, 'verified', ?6,
+                          ?3, ?5, ?7, ?8)",
                 params![
                     run_id,
                     stored_repo,
                     private_value,
                     head,
                     receipt_json.to_string(),
-                    format!("2026-01-01T00:00:{index:02}Z"),
+                    verdict,
+                    duration,
+                    ran_at,
                 ],
             )
             .unwrap();
         saved_ids.push(run_id);
     }
 
-    let mut sidecar = fixture.spawn_initialized();
     let tools = sidecar.request(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
     let qa_tool = tools["result"]["tools"]
         .as_array()
@@ -843,6 +862,15 @@ fn saved_trex_previews_are_bounded_and_stay_in_repository_scope() {
     let legacy_data = &legacy_qa["result"]["structuredContent"]["data"]["data"];
     assert!(legacy_data.is_object(), "{legacy_qa}");
     assert!(legacy_data.get("recent_previews").is_none());
+    let disabled = sidecar.call_tool(
+        22,
+        "qa_workspace_inspect",
+        json!({"include_recent_previews": false}),
+    );
+    assert_eq!(
+        &disabled["result"]["structuredContent"]["data"]["data"],
+        legacy_data
+    );
 
     let wrong_type = sidecar.call_tool(
         4,
@@ -860,7 +888,8 @@ fn saved_trex_previews_are_bounded_and_stay_in_repository_scope() {
         .as_array()
         .expect("recent preview list");
     assert_eq!(listed.len(), 10);
-    assert_eq!(listed[0]["run_id"], saved_ids[11]);
+    assert_eq!(listed[0]["run_id"], saved_ids[3]);
+    assert_eq!(listed[1]["run_id"], saved_ids[11]);
     assert_eq!(listed[9]["run_id"], saved_ids[2]);
     assert!(!list.to_string().contains(private_value));
     assert!(!list.to_string().contains(&foreign_repo));
@@ -890,7 +919,25 @@ fn saved_trex_previews_are_bounded_and_stay_in_repository_scope() {
     assert!(!result.to_string().contains(private_value));
     assert!(!result.to_string().contains(repo_path));
 
+    fixture
+        .connection
+        .execute(
+            "UPDATE trex_preview_runs
+             SET receipt_json=json_set(receipt_json, '$.schema_version', 2) WHERE id=?1",
+            [&saved_ids[2]],
+        )
+        .unwrap();
+    fixture
+        .connection
+        .execute(
+            "UPDATE trex_preview_runs SET receipt_json=CAST(zeroblob(?1) AS TEXT) WHERE id=?2",
+            params![8 * 1024 * 1024 + 1, saved_ids[4]],
+        )
+        .unwrap();
+
     for (index, run_id) in [
+        saved_ids[2].as_str(),
+        saved_ids[4].as_str(),
         saved_ids[11].as_str(),
         saved_ids[12].as_str(),
         "trex-preview-invalid",

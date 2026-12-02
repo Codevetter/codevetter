@@ -1,13 +1,15 @@
+use crate::timeutil::{normalize_rfc3339_utc, rfc3339_order, Rfc3339Order};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{de::IgnoredAny, Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 pub(super) const RUN_PREFIX: &str = "trex-preview-";
-const RECENT_PREVIEW_LIMIT: u32 = 10;
+const RECENT_PREVIEW_LIMIT: usize = 10;
 const MAX_RECEIPT_BYTES: u32 = 8 * 1024 * 1024;
 const PREVIEW_COLUMNS: &str =
     "id, source_kind, base_sha, head_sha, preview_identity, verdict, duration_ms, ran_at";
+const LIST_UNAVAILABLE: &str = "Saved T-Rex previews are unavailable";
 const UNAVAILABLE: &str = "T-Rex preview receipt is unavailable for this repository";
 
 #[derive(Serialize)]
@@ -36,7 +38,7 @@ impl PreviewSummary {
         })
     }
 
-    fn into_safe_summary(mut self) -> Option<Self> {
+    fn into_safe_summary(mut self) -> Option<(Rfc3339Order, Self)> {
         if !is_preview_id(&self.run_id)
             || !matches!(self.source_kind.as_str(), "range" | "pull_request")
             || !matches!(
@@ -53,8 +55,9 @@ impl PreviewSummary {
         {
             return None;
         }
-        self.ran_at = crate::timeutil::normalize_rfc3339_utc(&self.ran_at)?;
-        Some(self)
+        let recorded_at = rfc3339_order(&self.ran_at).ok()?;
+        self.ran_at = normalize_rfc3339_utc(&self.ran_at)?;
+        Some((recorded_at, self))
     }
 }
 
@@ -85,23 +88,33 @@ pub(super) fn recent_previews(
 ) -> Result<Vec<PreviewSummary>, String> {
     let mut statement = connection
         .prepare(&format!(
-            "SELECT {PREVIEW_COLUMNS} FROM trex_preview_runs
-             WHERE repo_path = ?1 ORDER BY ran_at DESC, id DESC LIMIT ?2"
+            "SELECT {PREVIEW_COLUMNS} FROM trex_preview_runs WHERE repo_path = ?1"
         ))
-        .map_err(|_| "Saved T-Rex previews are unavailable".to_string())?;
-    let rows = statement
-        .query_map(
-            params![repo_path, RECENT_PREVIEW_LIMIT],
-            PreviewSummary::read,
-        )
-        .map_err(|_| "Saved T-Rex previews are unavailable".to_string())?;
-    let rows = rows
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|_| "Saved T-Rex previews are unavailable".to_string())?;
-    Ok(rows
-        .into_iter()
-        .filter_map(PreviewSummary::into_safe_summary)
-        .collect())
+        .map_err(|_| LIST_UNAVAILABLE.to_string())?;
+    let mut rows = statement
+        .query([repo_path])
+        .map_err(|_| LIST_UNAVAILABLE.to_string())?;
+    // Keep only the ten newest valid summaries while reading repository metadata.
+    // Raw ISO timestamp text does not sort consistently across UTC offsets.
+    let mut recent: Vec<(Rfc3339Order, PreviewSummary)> = Vec::with_capacity(RECENT_PREVIEW_LIMIT);
+    while let Some(row) = rows.next().map_err(|_| LIST_UNAVAILABLE.to_string())? {
+        let Some((recorded_at, summary)) = PreviewSummary::read(row)
+            .ok()
+            .and_then(PreviewSummary::into_safe_summary)
+        else {
+            continue;
+        };
+        let index = recent.partition_point(|(prior_time, prior)| {
+            (prior_time, &prior.run_id) > (&recorded_at, &summary.run_id)
+        });
+        if index < RECENT_PREVIEW_LIMIT {
+            if recent.len() == RECENT_PREVIEW_LIMIT {
+                recent.pop();
+            }
+            recent.insert(index, (recorded_at, summary));
+        }
+    }
+    Ok(recent.into_iter().map(|(_, summary)| summary).collect())
 }
 
 pub(super) fn preview_receipt(
@@ -127,7 +140,7 @@ fn read_preview_receipt(connection: &Connection, repo_path: &str, run_id: &str) 
         )
         .optional()
         .ok()??;
-    let summary = summary.into_safe_summary()?;
+    let (_, summary) = summary.into_safe_summary()?;
     let evidence: PreviewEvidence = serde_json::from_str(&receipt).ok()?;
     if evidence.schema_version != 1 || evidence.run_id != run_id || evidence.repo_path != repo_path
     {
