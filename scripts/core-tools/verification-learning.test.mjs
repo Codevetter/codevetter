@@ -9,13 +9,7 @@ function runRustAcceptance(targets) {
   return new Promise((resolve, reject) => {
     const child = spawn(
       'cargo',
-      [
-        'test',
-        '--locked',
-        '--manifest-path',
-        'crates/codevetter-core/Cargo.toml',
-        ...targets,
-      ],
+      ['test', '--locked', '--manifest-path', 'crates/codevetter-core/Cargo.toml', ...targets],
       {
         cwd: root,
         detached: process.platform !== 'win32',
