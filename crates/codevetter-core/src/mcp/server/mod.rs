@@ -91,6 +91,7 @@ async fn await_interruptible_query<T: Send + 'static>(
 
 pub(crate) mod archaeology;
 mod prepare_review;
+mod preview_receipts;
 mod resources;
 mod runtime;
 mod tools;

@@ -57,36 +57,33 @@ pub(super) fn dispatch_tool(
             optional_string(&arguments, "scope_value")?,
         )?),
         "qa_workspace_inspect" => {
-            serde_json::to_value(crate::commands::qa_workspace::run_qa_workspace_headless(
-                connection,
-                PathBuf::from(repo_path),
-                crate::commands::qa_workspace::QaWorkspaceMutation::Inspect,
-                optional_string(&arguments, "fix_completed_at")?,
-            )?)
+            let mut data =
+                serde_json::to_value(crate::commands::qa_workspace::run_qa_workspace_headless(
+                    connection,
+                    PathBuf::from(repo_path),
+                    crate::commands::qa_workspace::QaWorkspaceMutation::Inspect,
+                    optional_string(&arguments, "fix_completed_at")?,
+                )?)
+                .map_err(|error| error.to_string())?;
+            if arguments
+                .get("include_recent_previews")
+                .and_then(Value::as_bool)
+                == Some(true)
+            {
+                data["recent_previews"] =
+                    json!(preview_receipts::recent_previews(connection, repo_path)?);
+            }
+            Ok(data)
         }
         "verification_get_receipt" => {
-            let receipt = get_local_check_receipt(
-                connection,
-                repo_path,
-                required_string(&arguments, "run_id")?,
-            )?;
-            let outcomes = match crate::commands::verification_outcomes::list_outcomes(
-                connection, repo_path, required_string(&arguments, "run_id")?,
-            ) {
-                Ok(projection) => json!({
-                    "schema_version": projection.schema_version,
-                    "receipt_sha256": projection.source.receipt_sha256,
-                    "record_count": projection.records.len(),
-                    "summary": projection.summary,
-                }),
-                Err(reason) => json!({"status":"unavailable", "reason":reason, "caller_reported":true, "independent_correctness_evidence":false}),
-            };
-            Ok(json!({
-                "schema_version": "codevetter.verification-receipt-projection/v1",
-                "authority": "read_only_projection",
-                "outcomes": outcomes,
-                "receipt": receipt,
-            }))
+            let run_id = required_string(&arguments, "run_id")?;
+            if run_id.starts_with(preview_receipts::RUN_PREFIX) {
+                Ok(preview_receipts::preview_receipt(
+                    connection, repo_path, run_id,
+                )?)
+            } else {
+                Ok(local_check_receipt(connection, repo_path, run_id)?)
+            }
         }
         "graph_query" => {
             let query = optional_string(&arguments, "query")?;
@@ -415,6 +412,33 @@ fn required_field<T: DeserializeOwned>(
         .and_then(|value| {
             serde_json::from_value(value).map_err(|_| format!("'{field}' has an invalid shape"))
         })
+}
+
+fn local_check_receipt(
+    connection: &Connection,
+    repo_path: &str,
+    run_id: &str,
+) -> Result<Value, String> {
+    let receipt = get_local_check_receipt(connection, repo_path, run_id)?;
+    let outcomes = match crate::commands::verification_outcomes::list_outcomes(
+        connection, repo_path, run_id,
+    ) {
+        Ok(projection) => json!({
+            "schema_version": projection.schema_version,
+            "receipt_sha256": projection.source.receipt_sha256,
+            "record_count": projection.records.len(),
+            "summary": projection.summary,
+        }),
+        Err(reason) => {
+            json!({"status":"unavailable", "reason":reason, "caller_reported":true, "independent_correctness_evidence":false})
+        }
+    };
+    Ok(json!({
+        "schema_version": "codevetter.verification-receipt-projection/v1",
+        "authority": "read_only_projection",
+        "outcomes": outcomes,
+        "receipt": receipt,
+    }))
 }
 
 fn optional_field<T: DeserializeOwned>(
