@@ -927,13 +927,41 @@ fn saved_trex_previews_are_bounded_and_stay_in_repository_scope() {
             [&saved_ids[2]],
         )
         .unwrap();
-    fixture
+    let large_id = &saved_ids[4];
+    let receipt_json: String = fixture
         .connection
-        .execute(
-            "UPDATE trex_preview_runs SET receipt_json=CAST(zeroblob(?1) AS TEXT) WHERE id=?2",
-            params![8 * 1024 * 1024 + 1, saved_ids[4]],
+        .query_row(
+            "SELECT receipt_json FROM trex_preview_runs WHERE id=?1",
+            [large_id],
+            |row| row.get(0),
         )
         .unwrap();
+    let mut large_receipt: Value = serde_json::from_str(&receipt_json).unwrap();
+    large_receipt["summary"] = json!("");
+    let fixed_bytes = large_receipt.to_string().len();
+    let max_bytes = 8 * 1024 * 1024;
+    for bytes in [max_bytes, max_bytes + 1] {
+        let padding = bytes - fixed_bytes;
+        // The payload stays valid JSON, and the byte and character counts differ.
+        large_receipt["summary"] = json!("é".repeat(padding / 2) + &"x".repeat(padding % 2));
+        let payload = large_receipt.to_string();
+        assert_eq!(payload.len(), bytes);
+        fixture
+            .connection
+            .execute(
+                "UPDATE trex_preview_runs SET receipt_json=?1 WHERE id=?2",
+                params![payload, large_id],
+            )
+            .unwrap();
+        if bytes == max_bytes {
+            let at_limit =
+                sidecar.call_tool(23, "verification_get_receipt", json!({"run_id": large_id}));
+            assert_eq!(
+                at_limit["result"]["structuredContent"]["data"]["data"]["receipt"]["run_id"],
+                *large_id
+            );
+        }
+    }
 
     for (index, run_id) in [
         saved_ids[2].as_str(),
