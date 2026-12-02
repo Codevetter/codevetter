@@ -5,6 +5,7 @@ use crate::commands::{
         resolve as resolve_evidence_scope, EvidenceScopeConsumer, EvidenceScopeInput,
         EvidenceScopeKind, EvidenceScopePlan,
     },
+    structural_graph::query,
 };
 use std::collections::BTreeSet;
 
@@ -111,6 +112,13 @@ fn graph_context(
     units: &[crate::commands::deterministic_review::ReviewUnit],
     limitations: &mut Vec<String>,
 ) -> Value {
+    let snapshot = match graph.snapshot() {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            limitations.push(format!("Structural graph leads are unavailable: {error}"));
+            return json!({"status": "unavailable", "leads": [], "impact": []});
+        }
+    };
     let filter = GraphQueryFilter::default();
     let mut leads = Vec::new();
     let mut seen = BTreeSet::new();
@@ -121,7 +129,7 @@ fn graph_context(
         if remaining == 0 {
             break;
         }
-        match graph.search(query, &filter, remaining) {
+        match query::search_page(&snapshot, query, &filter, Some(remaining), None) {
             Ok(result) => {
                 for hit in result.hits {
                     if seen.insert(hit.node.id.clone()) {
@@ -138,14 +146,18 @@ fn graph_context(
 
     let mut impact = Vec::new();
     for hit in leads.iter().take(IMPACT_ROOT_LIMIT) {
-        match graph.impact(
+        match query::impact(
+            &snapshot,
             &hit.node.id,
             GraphDirection::Both,
-            2,
+            Some(2),
             &filter,
-            IMPACT_LEAD_LIMIT,
+            Some(IMPACT_LEAD_LIMIT),
         ) {
-            Ok(result) => impact.push(result),
+            Ok(mut result) => {
+                result.context.observe_current_head(graph.current_head());
+                impact.push(result);
+            }
             Err(error) => limitations.push(format!(
                 "Impact for graph node {} is unavailable: {error}",
                 hit.node.id

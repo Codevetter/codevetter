@@ -23,6 +23,7 @@ pub mod fix_attempt;
 pub mod fix_packet;
 pub mod git;
 pub mod git_metadata;
+pub mod github_ci;
 pub mod graph_trust;
 pub mod history;
 pub mod history_evidence;

@@ -29,6 +29,7 @@ const SUPPORTED_SKILLS: &[&str] = &[
 const RECORD_SCHEMA: &str = "codevetter.skill-invocation/v1";
 pub(crate) const SUPPORTED_COMMANDS: &[&str] = &[
     "check",
+    "ci",
     "scope",
     "qa",
     "trex",
