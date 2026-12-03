@@ -136,6 +136,7 @@ fn every_tool_is_explicitly_read_only_and_schema_bounded() {
             "resolve_evidence_scope",
             "qa_workspace_inspect",
             "invocation_list",
+            "verification_list_receipts",
             "verification_get_receipt",
             "review_list_manifests",
             "archaeology_list_rules",
@@ -363,7 +364,7 @@ async fn verification_learning_mcp_receipt_stays_bounded_scoped_and_live_revocab
     });
     let client = TestClient.serve(client_transport).await.expect("client");
     let tools = client.list_tools(None).await.expect("tools");
-    assert_eq!(tools.tools.len(), 29);
+    assert_eq!(tools.tools.len(), 30);
     assert!(tools.tools.iter().all(|tool| tool.output_schema.is_some()));
     let templates = client
         .list_resource_templates(None)

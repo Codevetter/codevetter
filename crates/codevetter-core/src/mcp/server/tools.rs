@@ -75,6 +75,11 @@ pub(super) fn dispatch_tool(
             }
             Ok(data)
         }
+        "verification_list_receipts" => Ok(json!({
+            "schema_version": "codevetter.verification-receipt-list/v1",
+            "authority": "read_only_projection",
+            "receipts": local_check_receipts::recent_local_checks(connection, repo_path, limit)?,
+        })),
         "verification_get_receipt" => {
             let run_id = required_string(&arguments, "run_id")?;
             if run_id.starts_with(preview_receipts::RUN_PREFIX) {

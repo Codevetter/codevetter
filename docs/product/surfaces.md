@@ -97,6 +97,9 @@ idempotent; conflicting retries fail. At most 1,000 events attach to one run.
 The append-only ledger binds the exact stored receipt digest, repository,
 full base/head, source mode, and source input. Replaced receipts fail closed.
 Labels never rewrite the canonical receipt, change approval, or train a model.
+`verification_list_receipts` lists recent local-check IDs, source revisions,
+timestamps and verdicts in the connected repository. Pass a listed ID to
+`verification_get_receipt` to read its saved verification evidence.
 `verification_get_receipt` exposes a bounded caller-reported summary, record
 count, and receipt digest as a separate read-only MCP sibling; use CLI `list`
 for full records. Unavailable feedback leaves the receipt readable. The sibling
