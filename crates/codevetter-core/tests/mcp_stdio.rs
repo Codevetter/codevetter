@@ -12,6 +12,7 @@ use std::{
 };
 
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
+const EXPECTED_TOOL_COUNT: usize = 30;
 
 #[test]
 #[cfg(feature = "browser-agent")]
@@ -174,7 +175,10 @@ fn stdio_discovery_does_not_open_a_lifecycle_or_expose_capabilities() {
     assert_eq!(initialized["result"]["protocolVersion"], "2025-11-25");
     sidecar.notify(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
     let tools = sidecar.request(json!({"jsonrpc": "2.0", "id": 21, "method": "tools/list"}));
-    assert_eq!(tools["result"]["tools"].as_array().map(Vec::len), Some(29));
+    assert_eq!(
+        tools["result"]["tools"].as_array().map(Vec::len),
+        Some(EXPECTED_TOOL_COUNT)
+    );
     let discovery = sidecar.request(inline_request(23, "server/discover", "2025-11-25"));
     assert_eq!(discovery["error"]["code"], -32601, "{discovery}");
     assert!(discovery.get("result").is_none(), "{discovery}");
@@ -206,7 +210,10 @@ fn stdio_initialize_negotiates_supported_and_fallback_versions() {
         );
         sidecar.notify(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
         let tools = sidecar.request(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
-        assert_eq!(tools["result"]["tools"].as_array().map(Vec::len), Some(29));
+        assert_eq!(
+            tools["result"]["tools"].as_array().map(Vec::len),
+            Some(EXPECTED_TOOL_COUNT)
+        );
         if requested == "2026-07-28" {
             let renegotiated = sidecar.request(json!({
                 "jsonrpc": "2.0", "id": 3, "method": "initialize",
@@ -215,7 +222,10 @@ fn stdio_initialize_negotiates_supported_and_fallback_versions() {
             }));
             assert_eq!(renegotiated["result"]["protocolVersion"], expected);
             let tools = sidecar.request(json!({"jsonrpc": "2.0", "id": 4, "method": "tools/list"}));
-            assert_eq!(tools["result"]["tools"].as_array().map(Vec::len), Some(29));
+            assert_eq!(
+                tools["result"]["tools"].as_array().map(Vec::len),
+                Some(EXPECTED_TOOL_COUNT)
+            );
             assert!(
                 tools["result"].get("resultType").is_none(),
                 "fallback retained a newer response shape: {tools}"
@@ -249,7 +259,7 @@ fn stdio_boundary_is_json_only_scoped_and_paginated() {
         "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}
     }));
     let tool_definitions = tools["result"]["tools"].as_array().expect("tools");
-    assert_eq!(tool_definitions.len(), 29);
+    assert_eq!(tool_definitions.len(), EXPECTED_TOOL_COUNT);
     assert!(tool_definitions.iter().any(|tool| {
         tool["name"] == "invocation_list"
             && tool["inputSchema"]["additionalProperties"] == false
@@ -763,6 +773,77 @@ fn invocation_stdio_preserves_validated_command_and_scoped_failure_accounting() 
         empty["result"]["structuredContent"]["data"]["data"]["invocations"],
         json!([])
     );
+    sidecar.close();
+}
+
+#[test]
+fn saved_local_check_receipts_are_discoverable_only_in_repository_scope() {
+    let fixture = McpFixture::new();
+    let mut sidecar = fixture.spawn_initialized();
+    let empty = sidecar.call_tool(70, "verification_list_receipts", json!({}));
+    assert_eq!(
+        empty["result"]["structuredContent"]["data"]["data"]["receipts"],
+        json!([])
+    );
+    let repo_path = &fixture.repo_path;
+    let foreign_repo = format!("{repo_path}-other");
+    let mut run_ids = Vec::new();
+    let private_task = "private-fixture-task-must-not-appear-in-discovery";
+    let stored =
+        serde_json::from_str::<Value>(include_str!("fixtures/surface-parity/local-check-v1.json"))
+            .unwrap();
+    for index in 0..3 {
+        let run_id = format!(
+            "local-check-{}",
+            uuid::Uuid::from_u128(0xb5e0_0000_0000_4000_8000_0000_0000_0000 + index)
+        );
+        let stored_repo = if index == 2 { &foreign_repo } else { repo_path };
+        let ran_at = format!("2026-01-01T00:00:0{index}Z");
+        let mut receipt = stored["canonical_receipt"].clone();
+        receipt["run_id"] = json!(run_id);
+        receipt["repo_path"] = json!(stored_repo);
+        receipt["task"] = json!(private_task);
+        receipt["ran_at"] = json!(ran_at);
+        fixture.connection.execute(
+            "INSERT INTO local_check_runs (
+                run_id, schema_version, repo_path, base_sha, head_sha, verdict, task, receipt_json, ran_at
+             ) VALUES (?1, 'codevetter.local-check/v1', ?2, ?3, ?4, 'no_confidence', ?5, ?6, ?7)",
+            params![run_id, stored_repo, receipt["source"]["base_sha"].as_str(), receipt["source"]["head_sha"].as_str(),
+                private_task, receipt.to_string(), ran_at],
+        ).unwrap();
+        run_ids.push(run_id);
+    }
+    let list = sidecar.call_tool(71, "verification_list_receipts", json!({ "limit": 1 }));
+    let projection = &list["result"]["structuredContent"]["data"]["data"];
+    assert_eq!(
+        projection["schema_version"],
+        "codevetter.verification-receipt-list/v1"
+    );
+    assert_eq!(projection["receipts"].as_array().unwrap().len(), 1);
+    assert_eq!(projection["receipts"][0]["run_id"], run_ids[1]);
+    assert_eq!(projection["receipts"][0]["verdict"], "no_confidence");
+    assert!(!list.to_string().contains(private_task));
+    assert!(!list.to_string().contains(repo_path));
+    let all = sidecar.call_tool(72, "verification_list_receipts", json!({}));
+    assert_eq!(
+        all["result"]["structuredContent"]["data"]["data"]["receipts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(!all.to_string().contains(&run_ids[2]));
+    let retrieved = sidecar.call_tool(73, "verification_get_receipt", json!({"run_id":run_ids[1]}));
+    assert_eq!(
+        retrieved["result"]["structuredContent"]["data"]["data"]["receipt"]["run_id"],
+        run_ids[1]
+    );
+    let invalid = sidecar.call_tool(
+        74,
+        "verification_list_receipts",
+        json!({"repo_path":foreign_repo}),
+    );
+    assert_eq!(invalid["error"]["code"], -32602);
     sidecar.close();
 }
 

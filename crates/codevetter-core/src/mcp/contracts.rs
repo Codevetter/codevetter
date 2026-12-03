@@ -106,6 +106,11 @@ pub(crate) fn tool_definitions() -> Vec<Tool> {
             &[],
         ),
         (
+            "verification_list_receipts",
+            "List recent saved local-check receipt IDs, exact revisions, timestamps, and verdicts for the authorized repository; use verification_get_receipt to read one",
+            &[],
+        ),
+        (
             "verification_get_receipt",
             "Read one saved local-check or T-Rex preview receipt in this authorized repository scope without executing verification",
             &["run_id"],
@@ -450,6 +455,7 @@ pub(crate) fn tool_fields(name: &str) -> Option<&'static [&'static str]> {
         "qa_workspace_inspect" => &["fix_completed_at", "include_recent_previews"],
         "invocation_list" => &["task_id", "skill", "state", "assessment", "offset", "limit"],
         "verification_get_receipt" => &["run_id"],
+        "verification_list_receipts" => &["limit"],
         "review_list_manifests" => &["review_id", "limit", "cursor"],
         "archaeology_list_rules" => &["filter", "limit", "cursor"],
         "archaeology_list_domains" => &["limit", "cursor"],

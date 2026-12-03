@@ -103,6 +103,7 @@ pub fn capability_registry() -> CapabilityRegistry {
                         Availability::Available,
                         Authority::ReadExecute,
                         &[
+                            "MCP verification_list_receipts (recent local-check IDs and verdicts)",
                             "MCP verification_get_receipt (read-only persisted receipt)",
                             "codevetter fix through an explicit local CLI consent boundary",
                         ],
