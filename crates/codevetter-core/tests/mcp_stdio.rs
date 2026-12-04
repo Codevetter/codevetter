@@ -777,7 +777,7 @@ fn invocation_stdio_preserves_validated_command_and_scoped_failure_accounting() 
 }
 
 #[test]
-fn saved_local_check_receipts_are_discoverable_only_in_repository_scope() {
+fn saved_local_check_receipts_are_discoverable_by_exact_source_only_in_repository_scope() {
     let fixture = McpFixture::new();
     let mut sidecar = fixture.spawn_initialized();
     let empty = sidecar.call_tool(70, "verification_list_receipts", json!({}));
@@ -792,17 +792,34 @@ fn saved_local_check_receipts_are_discoverable_only_in_repository_scope() {
     let stored =
         serde_json::from_str::<Value>(include_str!("fixtures/surface-parity/local-check-v1.json"))
             .unwrap();
-    for index in 0..3 {
+    let base = stored["canonical_receipt"]["source"]["base_sha"]
+        .as_str()
+        .unwrap();
+    let head = stored["canonical_receipt"]["source"]["head_sha"]
+        .as_str()
+        .unwrap();
+    let another_base = "c".repeat(40);
+    let another_head = "d".repeat(40);
+    for (index, (stored_repo, base, head)) in [
+        (repo_path, base, head),
+        (repo_path, another_base.as_str(), head),
+        (repo_path, base, another_head.as_str()),
+        (&foreign_repo, base, head),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let run_id = format!(
             "local-check-{}",
-            uuid::Uuid::from_u128(0xb5e0_0000_0000_4000_8000_0000_0000_0000 + index)
+            uuid::Uuid::from_u128(0xb5e0_0000_0000_4000_8000_0000_0000_0000 + index as u128)
         );
-        let stored_repo = if index == 2 { &foreign_repo } else { repo_path };
         let ran_at = format!("2026-01-01T00:00:0{index}Z");
         let mut receipt = stored["canonical_receipt"].clone();
         receipt["run_id"] = json!(run_id);
         receipt["repo_path"] = json!(stored_repo);
         receipt["task"] = json!(private_task);
+        receipt["source"]["base_sha"] = json!(base);
+        receipt["source"]["head_sha"] = json!(head);
         receipt["ran_at"] = json!(ran_at);
         fixture.connection.execute(
             "INSERT INTO local_check_runs (
@@ -820,7 +837,7 @@ fn saved_local_check_receipts_are_discoverable_only_in_repository_scope() {
         "codevetter.verification-receipt-list/v1"
     );
     assert_eq!(projection["receipts"].as_array().unwrap().len(), 1);
-    assert_eq!(projection["receipts"][0]["run_id"], run_ids[1]);
+    assert_eq!(projection["receipts"][0]["run_id"], run_ids[2]);
     assert_eq!(projection["receipts"][0]["verdict"], "no_confidence");
     assert!(!list.to_string().contains(private_task));
     assert!(!list.to_string().contains(repo_path));
@@ -830,20 +847,53 @@ fn saved_local_check_receipts_are_discoverable_only_in_repository_scope() {
             .as_array()
             .unwrap()
             .len(),
-        2
+        3
     );
-    assert!(!all.to_string().contains(&run_ids[2]));
-    let retrieved = sidecar.call_tool(73, "verification_get_receipt", json!({"run_id":run_ids[1]}));
+    assert!(!all.to_string().contains(&run_ids[3]));
+
+    for (id, args, expected) in [
+        (73, json!({"head_sha":head}), vec![&run_ids[1], &run_ids[0]]),
+        (74, json!({"base_sha":base}), vec![&run_ids[2], &run_ids[0]]),
+        (
+            75,
+            json!({"base_sha":base.to_ascii_uppercase(), "head_sha":head, "limit":1}),
+            vec![&run_ids[0]],
+        ),
+        (
+            76,
+            json!({"base_sha":another_base, "head_sha":another_head}),
+            vec![],
+        ),
+        (77, json!({"head_sha":"a".repeat(64)}), vec![]),
+    ] {
+        let response = sidecar.call_tool(id, "verification_list_receipts", args);
+        let receipts = response["result"]["structuredContent"]["data"]["data"]["receipts"]
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            receipts
+                .iter()
+                .map(|row| row["run_id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert!(!response.to_string().contains(&run_ids[3]));
+    }
+    let retrieved = sidecar.call_tool(78, "verification_get_receipt", json!({"run_id":run_ids[0]}));
     assert_eq!(
         retrieved["result"]["structuredContent"]["data"]["data"]["receipt"]["run_id"],
-        run_ids[1]
+        run_ids[0]
     );
-    let invalid = sidecar.call_tool(
-        74,
-        "verification_list_receipts",
-        json!({"repo_path":foreign_repo}),
-    );
-    assert_eq!(invalid["error"]["code"], -32602);
+    for (id, args) in [
+        (79, json!({"repo_path":foreign_repo})),
+        (80, json!({"head_sha":"main"})),
+        (81, json!({"base_sha":null})),
+        (82, json!({"base_sha":"a".repeat(39)})),
+        (83, json!({"base_sha":"g".repeat(40)})),
+    ] {
+        let invalid = sidecar.call_tool(id, "verification_list_receipts", args);
+        assert_eq!(invalid["error"]["code"], -32602);
+    }
     sidecar.close();
 }
 

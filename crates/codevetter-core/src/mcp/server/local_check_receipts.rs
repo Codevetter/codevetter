@@ -1,4 +1,7 @@
-use crate::{commands::local_check::LocalCheckVerdict, timeutil::normalize_rfc3339_utc};
+use crate::{
+    commands::local_check::LocalCheckVerdict, mcp::validation::is_full_commit_id,
+    timeutil::normalize_rfc3339_utc,
+};
 use rusqlite::{params, Connection, Row};
 use serde::Serialize;
 use serde_json::Value;
@@ -16,8 +19,7 @@ pub(super) struct LocalReceiptSummary {
 }
 
 fn commit_sha(value: String) -> Option<String> {
-    (matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .then_some(value)
+    is_full_commit_id(&value).then_some(value)
 }
 
 fn read_summary(row: &Row<'_>) -> Option<LocalReceiptSummary> {
@@ -39,6 +41,8 @@ fn read_summary(row: &Row<'_>) -> Option<LocalReceiptSummary> {
 pub(super) fn recent_local_checks(
     connection: &Connection,
     repo_path: &str,
+    base_sha: Option<&str>,
+    head_sha: Option<&str>,
     limit: usize,
 ) -> Result<Vec<LocalReceiptSummary>, String> {
     let mut statement = connection
@@ -46,11 +50,13 @@ pub(super) fn recent_local_checks(
             "SELECT run_id, base_sha, head_sha, verdict, ran_at
              FROM local_check_runs
              WHERE repo_path = ?1 AND schema_version = 'codevetter.local-check/v1'
-             ORDER BY ran_at DESC, run_id DESC LIMIT ?2",
+               AND (?2 IS NULL OR base_sha = ?2 COLLATE NOCASE)
+               AND (?3 IS NULL OR head_sha = ?3 COLLATE NOCASE)
+             ORDER BY ran_at DESC, run_id DESC LIMIT ?4",
         )
         .map_err(|_| LIST_UNAVAILABLE.to_string())?;
     let mut rows = statement
-        .query(params![repo_path, limit as i64])
+        .query(params![repo_path, base_sha, head_sha, limit as i64])
         .map_err(|_| LIST_UNAVAILABLE.to_string())?;
 
     let mut receipts = Vec::new();
