@@ -1,4 +1,6 @@
 use super::*;
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hash, Hasher};
 
 /// Highest score any hit can carry. Scores are `u32` on a fixed scale so paging
 /// and cursors stay byte-stable across processes, and **higher means more
@@ -324,9 +326,10 @@ pub(super) fn node_map(snapshot: &StructuralGraphSnapshot) -> HashMap<&str, &Str
 }
 
 pub(super) fn query_index(snapshot: &StructuralGraphSnapshot) -> Arc<StructuralGraphQueryIndex> {
+    let key = query_index_key(snapshot);
     let indexes = QUERY_INDEXES.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(cache) = indexes.lock() {
-        if let Some(index) = cache.get(&snapshot.id) {
+        if let Some(index) = cache.get(&key) {
             return Arc::clone(index);
         }
     }
@@ -371,9 +374,30 @@ pub(super) fn query_index(snapshot: &StructuralGraphSnapshot) -> Arc<StructuralG
         if cache.len() >= MAX_QUERY_INDEXES {
             cache.clear();
         }
-        cache.insert(snapshot.id.clone(), Arc::clone(&index));
+        cache.insert(key, Arc::clone(&index));
     }
     index
+}
+
+fn query_index_key(snapshot: &StructuralGraphSnapshot) -> u64 {
+    static HASHER: OnceLock<RandomState> = OnceLock::new();
+    let mut hash = HASHER.get_or_init(RandomState::new).build_hasher();
+    // Postings address node ordinals. Imports and compact projections can
+    // share the public snapshot ID with a differently ordered node array.
+    snapshot.id.hash(&mut hash);
+    snapshot.nodes.len().hash(&mut hash);
+    for node in &snapshot.nodes {
+        (
+            &node.id,
+            &node.path,
+            &node.qualified_name,
+            &node.label,
+            &node.kind,
+            &node.detail,
+        )
+            .hash(&mut hash);
+    }
+    hash.finish()
 }
 
 /// Candidate ordinals for a query: every node carrying any query term, plus any
