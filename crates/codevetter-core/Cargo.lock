@@ -254,7 +254,7 @@ dependencies = [
 
 [[package]]
 name = "codevetter-core"
-version = "1.16.14"
+version = "1.16.15"
 dependencies = [
  "base64",
  "chromiumoxide",
@@ -296,7 +296,7 @@ dependencies = [
 
 [[package]]
 name = "codevetter-transport"
-version = "1.16.14"
+version = "1.16.15"
 dependencies = [
  "codevetter-transport-macros",
  "tokio",
@@ -304,7 +304,7 @@ dependencies = [
 
 [[package]]
 name = "codevetter-transport-macros"
-version = "1.16.14"
+version = "1.16.15"
 
 [[package]]
 name = "colorchoice"
