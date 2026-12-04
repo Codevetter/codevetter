@@ -37,7 +37,7 @@
       "brace-expansion@1": "1.1.21",
       "undici@7": "7.30.1",
       "undici@8": "8.12.2",
-      "dompurify": "3.4.17",
+      "dompurify": "3.5.1",
       "@astrojs/node": "11.1.14",
       "http-cache-semantics": "4.3.0",
       "sharp": "0.35.5",
