@@ -107,7 +107,7 @@ pub(crate) fn tool_definitions() -> Vec<Tool> {
         ),
         (
             "verification_list_receipts",
-            "List recent saved local-check receipt IDs, exact revisions, timestamps, and verdicts for the authorized repository; use verification_get_receipt to read one",
+            "Find saved local-check receipt IDs and verdicts in the authorized repository, optionally filtered by exact base and head commit IDs; use verification_get_receipt to read one",
             &[],
         ),
         (
@@ -204,6 +204,16 @@ fn input_schema(name: &str, required: &[&str]) -> Arc<JsonObject> {
             "pattern": "^[A-Za-z0-9._:-]+$"
         }),
     );
+    for field in ["base_sha", "head_sha"] {
+        properties.insert(
+            field.to_string(),
+            json!({
+                "type": "string",
+                "pattern": "^(?:[0-9A-Fa-f]{40}|[0-9A-Fa-f]{64})$",
+                "description": "Full Git commit ID. Partial IDs and refs are not accepted."
+            }),
+        );
+    }
     properties.insert(
         "change".to_string(),
         json!({"type": "string", "minLength": 1, "maxLength": 512}),
@@ -455,7 +465,7 @@ pub(crate) fn tool_fields(name: &str) -> Option<&'static [&'static str]> {
         "qa_workspace_inspect" => &["fix_completed_at", "include_recent_previews"],
         "invocation_list" => &["task_id", "skill", "state", "assessment", "offset", "limit"],
         "verification_get_receipt" => &["run_id"],
-        "verification_list_receipts" => &["limit"],
+        "verification_list_receipts" => &["base_sha", "head_sha", "limit"],
         "review_list_manifests" => &["review_id", "limit", "cursor"],
         "archaeology_list_rules" => &["filter", "limit", "cursor"],
         "archaeology_list_domains" => &["limit", "cursor"],

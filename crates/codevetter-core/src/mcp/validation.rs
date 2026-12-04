@@ -57,6 +57,10 @@ fn parse_filter_time(value: &str) -> Result<crate::timeutil::Rfc3339Order, Strin
         .map_err(|_| "History filter dates must be RFC 3339 timestamps".to_string())
 }
 
+pub(super) fn is_full_commit_id(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 pub(crate) fn validate_tool_arguments(
     name: &str,
     arguments: &Map<String, Value>,
@@ -110,6 +114,13 @@ pub(crate) fn validate_tool_arguments(
                 "'run_id' may contain only ASCII letters, numbers, dash, underscore, dot, or colon"
                     .to_string(),
             );
+        }
+    }
+    for field in ["base_sha", "head_sha"] {
+        if let Some(value) = arguments.get(field) {
+            if !value.as_str().is_some_and(is_full_commit_id) {
+                return Err(format!("'{field}' must be a full Git commit ID"));
+            }
         }
     }
     if let Some(value) = arguments.get("cursor") {
