@@ -430,3 +430,4 @@ console.log(
 console.log(`PASS /privacy and /privacy.md state the same claims, date, and provider list`);
 
 await import('./check-markdown-runtime.mjs');
+await import('./check-static-asset-routing.mjs');
