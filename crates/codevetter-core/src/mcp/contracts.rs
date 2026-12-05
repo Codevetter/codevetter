@@ -111,6 +111,11 @@ pub(crate) fn tool_definitions() -> Vec<Tool> {
             &[],
         ),
         (
+            "verification_list_runs",
+            "List recent verification runs for this authorized repository, with only their kind, recorded time, and bounded outcome. Does not expose identifiers or receipts and does not execute checks.",
+            &[],
+        ),
+        (
             "verification_get_receipt",
             "Read one saved local-check or T-Rex preview receipt in this authorized repository scope without executing verification",
             &["run_id"],
@@ -466,6 +471,7 @@ pub(crate) fn tool_fields(name: &str) -> Option<&'static [&'static str]> {
         "invocation_list" => &["task_id", "skill", "state", "assessment", "offset", "limit"],
         "verification_get_receipt" => &["run_id"],
         "verification_list_receipts" => &["base_sha", "head_sha", "limit"],
+        "verification_list_runs" => &["limit"],
         "review_list_manifests" => &["review_id", "limit", "cursor"],
         "archaeology_list_rules" => &["filter", "limit", "cursor"],
         "archaeology_list_domains" => &["limit", "cursor"],
