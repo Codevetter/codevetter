@@ -10,6 +10,10 @@ use rusqlite::{params, params_from_iter, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+mod summaries;
+
+pub(crate) use summaries::list_run_summaries;
+
 const MAX_RUN_HISTORY_LIMIT: usize = 100;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -530,16 +534,16 @@ fn filtered_sql(
     )
 }
 
-fn query_rows<F>(
+fn query_rows<T, F>(
     connection: &Connection,
     sql: &str,
     repo_path: Option<&str>,
     limit: usize,
     label: &str,
     map: F,
-) -> Result<Vec<RunHistoryRecord>, String>
+) -> Result<Vec<T>, String>
 where
-    F: FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<RunHistoryRecord>,
+    F: FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
 {
     let mut statement = connection
         .prepare(sql)
@@ -624,6 +628,51 @@ mod tests {
             .runs
             .iter()
             .all(|run| run.repo_path.as_deref() == Some("/repo")));
+    }
+
+    #[test]
+    fn scoped_summaries_match_native_order_without_loading_stored_payloads() {
+        let connection = Connection::open_in_memory().expect("database");
+        crate::db::schema::run_migrations(&connection).expect("migrations");
+        seed_run_families(&connection);
+
+        let native = list_run_history(&connection, Some("/repo"), 7).expect("history");
+        let summaries = list_run_summaries(&connection, "/repo", 7).expect("summaries");
+        let rows = summaries["runs"].as_array().expect("rows");
+        assert_eq!(rows.len(), 7);
+        for (row, run) in rows.iter().zip(native.runs) {
+            assert_eq!(row["kind"], json!(run.kind));
+            assert_eq!(row["outcome"], run.outcome);
+            assert_eq!(
+                row["recorded_at"],
+                json!(crate::timeutil::normalize_rfc3339_utc(&run.recorded_at))
+            );
+            assert_eq!(row.as_object().unwrap().len(), 3);
+        }
+        assert_eq!(
+            list_run_summaries(&connection, "/elsewhere", 7).unwrap()["runs"],
+            json!([])
+        );
+
+        connection
+            .execute(
+                "UPDATE audience_validation_runs SET repo_path = NULL WHERE id = 'audience-1'",
+                [],
+            )
+            .unwrap();
+        connection.execute(
+            "UPDATE local_check_runs SET receipt_json = 'not json', verdict = 'private-invalid-value' WHERE run_id = 'local-1'",
+            [],
+        ).unwrap();
+        let sanitized = list_run_summaries(&connection, "/repo", 7).unwrap();
+        let rows = sanitized["runs"].as_array().unwrap();
+        assert_eq!(rows.len(), 6);
+        assert_eq!(rows.last().unwrap()["outcome"], "unknown");
+        assert!(!sanitized.to_string().contains("private-invalid-value"));
+        assert!(list_run_history(&connection, Some("/repo"), 7).is_err());
+
+        let limited = list_run_summaries(&connection, "/repo", 2).unwrap();
+        assert_eq!(limited["runs"].as_array().unwrap(), &rows[..2]);
     }
 
     #[test]

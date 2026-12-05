@@ -137,6 +137,7 @@ fn every_tool_is_explicitly_read_only_and_schema_bounded() {
             "qa_workspace_inspect",
             "invocation_list",
             "verification_list_receipts",
+            "verification_list_runs",
             "verification_get_receipt",
             "review_list_manifests",
             "archaeology_list_rules",

@@ -69,6 +69,8 @@ limits, stable links, and structured data.
 | `prepare_review` | Compose a bounded `codevetter.review-packet/v1` for one exact change from existing graph, history, prior-review, and verification-candidate evidence. It does not run a reviewer or execute a check. |
 | `resolve_evidence_scope` | Resolve a bounded flow, exact change, or codebase portfolio into canonical testing or performance candidates. It never executes the candidates and therefore returns planning evidence, not runtime proof. |
 | `qa_workspace_inspect` | Read saved QA setup. Set `include_recent_previews` to list up to ten saved T-Rex preview runs for the authorized repository. |
+| `verification_list_receipts` | List saved local-check receipt IDs and verdicts for this repository, optionally matching exact base and head commits. |
+| `verification_list_runs` | Read run kind, timestamp, and recognized outcome across the current repository's verification ledger. Identifiers, free text, and receipts are excluded from the reply. |
 | `verification_get_receipt` | Read one saved local-check or T-Rex preview receipt by exact run ID inside the authorized repository scope. |
 | `graph_query` | Search the structural graph or return a compact overview. |
 | `graph_get_node` | Explain one stable node and its source-backed relationships. |

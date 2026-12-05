@@ -12,7 +12,7 @@ use std::{
 };
 
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
-const EXPECTED_TOOL_COUNT: usize = 30;
+const EXPECTED_TOOL_COUNT: usize = 31;
 
 #[test]
 #[cfg(feature = "browser-agent")]
@@ -772,6 +772,89 @@ fn invocation_stdio_preserves_validated_command_and_scoped_failure_accounting() 
     assert_eq!(
         empty["result"]["structuredContent"]["data"]["data"]["invocations"],
         json!([])
+    );
+    sidecar.close();
+}
+
+#[test]
+fn verification_run_summaries_route_through_enabled_scope_and_exclude_raw_records() {
+    let fixture = McpFixture::new();
+    let mut sidecar = fixture.spawn_initialized();
+    let tool = "verification_list_runs";
+    let read = |message: &Value| message["result"]["structuredContent"]["data"]["data"].clone();
+    assert_eq!(
+        read(&sidecar.call_tool(401, tool, json!({})))["runs"],
+        json!([])
+    );
+
+    let prior_time = "2026-01-01T00:00:01Z";
+    let latest_time = "2026-01-01T00:00:02Z";
+    for (id, repo, time, outcome) in [
+        (
+            "private-visible-id",
+            fixture.repo_path.as_str(),
+            prior_time,
+            "passed_with_limits",
+        ),
+        (
+            "private-foreign-id",
+            "/outside/repository",
+            "2026-01-01T00:00:03Z",
+            "failed",
+        ),
+        (
+            "private-unrecognized-id",
+            fixture.repo_path.as_str(),
+            latest_time,
+            "private-outcome",
+        ),
+    ] {
+        fixture.connection.execute(
+            "INSERT INTO local_check_runs
+             (run_id, schema_version, repo_path, base_sha, head_sha, verdict, task, receipt_json, ran_at)
+             VALUES (?1, 'codevetter.local-check/v1', ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![id, repo, "a".repeat(40), "b".repeat(40), outcome,
+                "private-task", "unparseable-private-receipt", time],
+        ).unwrap();
+    }
+    let response = sidecar.call_tool(402, tool, json!({"limit":2}));
+    let data = read(&response);
+    assert_eq!(
+        data,
+        json!({
+            "schema_version": "codevetter.verification-run-summaries/v1",
+            "authority": "read_only_projection",
+            "runs": [
+                {"kind":"local_check","recorded_at":"2026-01-01T00:00:02+00:00","outcome":"unknown"},
+                {"kind":"local_check","recorded_at":"2026-01-01T00:00:01+00:00","outcome":"passed_with_limits"}
+            ],
+        })
+    );
+    assert!(!response.to_string().contains("private-"));
+    assert_eq!(
+        read(&sidecar.call_tool(403, tool, json!({"limit":1})))["runs"],
+        json!([data["runs"][0]])
+    );
+    for (id, arguments) in [
+        (404, json!({"repo_path":"/outside/repository"})),
+        (405, json!({"limit":101})),
+    ] {
+        let invalid = sidecar.call_tool(id, tool, arguments);
+        assert_eq!(invalid["error"]["code"], -32602);
+    }
+
+    fixture
+        .connection
+        .execute(
+            "UPDATE mcp_repository_scopes SET enabled=0 WHERE repo_id=?1",
+            [fixture.repo_id],
+        )
+        .unwrap();
+    let revoked = sidecar.call_tool(406, tool, json!({}));
+    assert_eq!(revoked["result"]["isError"], true);
+    assert_eq!(
+        revoked["result"]["structuredContent"]["error"]["code"],
+        "permission_denied"
     );
     sidecar.close();
 }
