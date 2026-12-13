@@ -1,0 +1,174 @@
+---
+import corpus from '../../../../benchmarks/agent-prs/public-copilot-corpus.json';
+
+const challenges = [
+  {
+    review: '3646349056',
+    title: 'A price can be a number or a numeric string.',
+    snippet: 'price: { type: ["number", "string"] }',
+    question: 'Which input exposes the validation gap?',
+    options: ['"3.25"', '"3oops"', '0'],
+    answer: 1,
+    explanation: 'The schema accepts any string. The cost parser reads “3oops” as 3. Reject trailing text before calculating the price.',
+  },
+  {
+    review: '3650200676',
+    title: 'A Java workflow builds on a self-hosted runner.',
+    snippet: 'setup-java → mvn package',
+    question: 'Which runner exposes the missing dependency?',
+    options: ['A clean JDK install without Maven', 'A JDK with Maven already on PATH', 'A runner with an empty Maven cache'],
+    answer: 0,
+    explanation: 'The setup step supplies a JDK. The build also needs a Maven executable. Test on a clean runner and install Maven explicitly or use a wrapper.',
+  },
+  {
+    review: '3648135740',
+    title: 'A refactor should preserve error handling.',
+    snippet: 'files, err := os.ReadDir(path)\nif err != nil { return nil, nil }',
+    question: 'The caller tries a fallback log for an empty directory. Which check catches the regression?',
+    options: ['Read a directory containing two logs', 'Read an empty directory', 'Deny directory access with a fallback log available'],
+    answer: 2,
+    explanation: 'An unreadable directory looks empty after the refactor. The caller may return a fallback log where the original scan stopped immediately.',
+  },
+  {
+    review: '3649829225',
+    title: 'The compiler emits a new default server version.',
+    snippet: 'github-mcp-server:v1.6.0 → v1.7.0',
+    question: 'The compiler builds. Which check catches stale expected output?',
+    options: ['Compile the existing Wasm golden fixtures and compare', 'Parse the new version as a semantic version', 'Check that the new image exists'],
+    answer: 0,
+    explanation: 'Thirteen stored outputs still named v1.6.0. The golden tests compare the generated version literally. Review the changed outputs before accepting them.',
+  },
+  {
+    review: '3648153850',
+    title: 'A browser compiler recovers from a panic.',
+    snippet: 'compileWorkflow(input) → Promise',
+    question: 'Which test catches a promise that hangs after a panic?',
+    options: ['Compile invalid input and check for a syntax error', 'Trigger a panic and assert the promise rejects before a deadline', 'Compile two valid workflows in parallel'],
+    answer: 1,
+    explanation: 'An ordinary error skips the panic handler. Inject a panic and check for the expected rejection within a time limit so a hanging promise fails the test.',
+  },
+].map((challenge) => {
+  const record = corpus.cases.find((item) => item.ground_truth[0].id === 'review-' + challenge.review);
+  if (!record || record.ground_truth[0].adjudication !== 'confirmed') {
+    throw new Error('Missing confirmed review ' + challenge.review);
+  }
+  return { ...challenge, source: record.source.pr_url + '#discussion_r' + challenge.review };
+});
+---
+
+<section id="review-challenge" aria-labelledby="challenge-title" class="mt-9" hidden>
+  <h2 id="challenge-title" class="text-xl font-semibold text-white">Would you merge this?</h2>
+  <p class="intro">Pick the check that catches each bug. These five simplified examples come from public reviews of Copilot changes in github/gh-aw. Your score is separate from the synthetic benchmark.</p>
+  {challenges.map((item, index) => (
+    <div class="case" hidden={index !== 0} data-answer={item.answer}>
+      <p class="progress">Case {index + 1} of {challenges.length}</p>
+      <h3 tabindex="-1">{item.title}</h3>
+      <pre><code>{item.snippet}</code></pre>
+      <fieldset>
+        <legend>{item.question}</legend>
+        {item.options.map((option, i) => (
+          <button type="button" class="option" data-log={index === 0 ? 'benchmark_challenge_started' : index === challenges.length - 1 ? 'benchmark_challenge_completed' : undefined}>
+            <span aria-hidden="true">{'ABC'[i]}</span>{option}
+          </button>
+        ))}
+      </fieldset>
+      <div class="feedback" hidden tabindex="-1">
+        <strong></strong> {item.explanation}
+        <a href={item.source} target="_blank" rel="noopener noreferrer">Read the original review ↗</a>
+      </div>
+      {index < challenges.length - 1 && <button type="button" class="next" hidden>Next case →</button>}
+    </div>
+  ))}
+  <div class="summary" hidden>
+    <h3 aria-live="polite"></h3>
+    <button type="button" class="share">Copy score and challenge link</button>
+    <span role="status"></span>
+    <button type="button" class="retry">Try again</button>
+  </div>
+  <a href="/coding-agent-verification" data-log="verification_recipe_opened">Run a local pagination check →</a>
+</section>
+
+<script>
+  const challenge = document.querySelector<HTMLElement>('#review-challenge')!;
+  const cases = [...challenge.querySelectorAll<HTMLElement>('.case')];
+  const summary = challenge.querySelector<HTMLElement>('.summary')!;
+  let score = 0;
+
+  function showCase(index: number) {
+    cases.forEach((item, position) => { item.hidden = position !== index; });
+    cases[index].querySelector('h3')!.focus();
+  }
+
+  cases.forEach((item, index) => {
+    const options = item.querySelectorAll<HTMLButtonElement>('.option');
+    const answer = Number(item.dataset.answer);
+    const feedback = item.querySelector<HTMLElement>('.feedback')!;
+    const next = item.querySelector<HTMLButtonElement>('.next');
+    next?.addEventListener('click', () => showCase(index + 1));
+    options.forEach((option, choice) => {
+      option.addEventListener('click', () => {
+        if (!feedback.hidden) return;
+        for (const button of options) button.disabled = true;
+        options[answer].classList.add('correct');
+        const correct = choice === answer;
+        if (correct) score++;
+        else option.classList.add('missed');
+        feedback.querySelector('strong')!.textContent = correct ? 'Correct.' : 'The answer is ' + 'ABC'[answer] + '.';
+        feedback.hidden = false;
+        if (next) next.hidden = false;
+        else {
+          summary.querySelector('h3')!.textContent = 'You got ' + score + ' of ' + cases.length + ' right.';
+          summary.hidden = false;
+        }
+        feedback.focus();
+      });
+    });
+  });
+  const copyStatus = summary.querySelector('span')!;
+  summary.querySelector('.share')!.addEventListener('click', async () => {
+    const url = 'https://codevetter.com/benchmark#review-challenge';
+    try {
+      await navigator.clipboard.writeText(`I scored ${score}/${cases.length} on CodeVetter’s review challenge. Which checks would you run? ${url}`);
+      copyStatus.textContent = 'Copied.';
+    } catch {
+      copyStatus.textContent = url;
+    }
+  });
+  summary.querySelector('.retry')!.addEventListener('click', () => {
+    copyStatus.textContent = '';
+    score = 0;
+    summary.hidden = true;
+    for (const button of challenge.querySelectorAll<HTMLButtonElement>('.option')) {
+      button.disabled = false;
+      button.classList.remove('correct', 'missed');
+    }
+    for (const part of challenge.querySelectorAll<HTMLElement>('.feedback, .next')) part.hidden = true;
+    showCase(0);
+  });
+  challenge.hidden = false;
+</script>
+
+<style>
+  section { scroll-margin-top: 7rem; color: var(--color-text-dim); font-size: .925rem; line-height: 1.55; }
+  .intro { margin: .5rem 0 1.25rem; }
+  .case { border: 1px solid var(--color-line); border-radius: .75rem; padding: clamp(1rem, 4vw, 1.5rem); background: var(--color-surface); }
+  .progress { font: .75rem ui-monospace, monospace; letter-spacing: .08em; color: var(--color-accent); text-transform: uppercase; }
+  h3 { margin-top: .65rem; font-size: 1.125rem; font-weight: 600; color: white; scroll-margin-top: 8rem; }
+  pre { padding: .875rem; border-radius: .35rem; background: var(--color-bg); color: var(--color-text); font-size: .875rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: 1rem 0; }
+  legend { color: var(--color-text); margin-bottom: .4rem; }
+  button { cursor: pointer; min-height: 44px; }
+  .option { display: flex; align-items: baseline; gap: .85rem; text-align: left; width: 100%; margin-top: .45rem; padding: .625rem .875rem; border: 1px solid var(--color-line); border-radius: .45rem; color: var(--color-text); }
+  .option span { font: .825rem ui-monospace, monospace; color: var(--color-text-dim); }
+  .option:disabled { cursor: default; color: var(--color-text-dim); }
+  .option:hover:enabled, .option:focus-visible { border-color: var(--color-accent); }
+  .option.correct { border-color: #4ade80; color: #86efac; }
+  .option.missed { border-color: #fb7185; color: #fda4af; }
+  .feedback { margin-top: 1rem; scroll-margin-top: 7rem; }
+  .feedback strong { color: white; }
+  a, .next, .retry, .share { color: var(--color-accent); display: inline-block; margin-top: .75rem; }
+  [hidden] { display: none; }
+  a:hover, .next:hover, .retry:hover, .share:hover { text-decoration: underline; }
+  .feedback a { display: block; width: fit-content; }
+  .summary { display: flex; align-items: baseline; gap: 0 1rem; flex-wrap: wrap; overflow-wrap: anywhere; }
+  .summary[hidden] { display: none; }
+</style>
