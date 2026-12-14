@@ -18,6 +18,8 @@ sample=$(mktemp -d) &&
 
 The sample creates a temporary Git repository and prints its location. A setting defaults to `true`, but `value || true` also overwrites an explicit `false`. CodeVetter catches that regression in `broken.json` (one of two tests passes). The fix uses `value ?? true`. Both tests pass in `fixed.json`. The sample checks the commit IDs and the failed test name before accepting the result. Both receipts remain beside the sample repository.
 
+In each receipt, `source.head_sha` identifies the commit and `stages.correctness.evidence.capture.selection.counts` shows how many tests ran. Look for `preserve explicit false` in the broken receipt’s `stages.correctness.evidence.observed`. The fixed check starts at the broken commit, so its `source.base_sha` should match the earlier `source.head_sha`.
+
 **Try your own change.** In a clean, trusted repository with two commits, replace the task and path with your own Node test. The test runs with your local permissions. Run this from the repository root.
 
 ```sh
