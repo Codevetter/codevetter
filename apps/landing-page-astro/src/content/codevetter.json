@@ -66,14 +66,14 @@
     "title": "AI writes code fast. It leaves it *unverified.*",
     "lede": "CodeVetter binds the requested task to the exact change, runs your repository's own checks, and keeps a pass, fail, or unverified verdict with the evidence and limits behind it.",
     "primary": {
-      "label": "Run a verification",
-      "href": "/verify-ai-generated-code"
+      "label": "Try 5 review cases",
+      "href": "/benchmark#review-challenge"
     },
     "secondary": {
       "label": "Get the macOS build",
       "href": "/download"
     },
-    "note": "Apple silicon · open source (MIT) · no CodeVetter account",
+    "note": "No sign-up for the challenge · Mac app for Apple silicon",
     "window": {
       "title": "CodeVetter — review",
       "src": "images/workbench.webp",
@@ -285,6 +285,10 @@
       {
         "title": "Resources",
         "links": [
+          {
+            "label": "Verify AI-generated code",
+            "href": "/verify-ai-generated-code"
+          },
           {
             "label": "Evidence documentation",
             "href": "/verification-evidence-bundle"
