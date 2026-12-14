@@ -1,9 +1,9 @@
 <!-- generated-by: gsd-doc-writer -->
 # CodeVetter
 
-AI software quality workbench for agent-generated code — desktop-first, local-first, and focused on finding bugs that normal AI review misses.
+CodeVetter runs builds, tests and browser or API checks against a coding agent’s changes. [Try five code review cases in your browser](https://codevetter.com/benchmark#review-challenge) to see which checks catch real bugs. No installation or account required.
 
-**Verify AI-generated code with execution evidence, not another LLM opinion.** CodeVetter checks a coding agent's changes by actually exercising them — running builds, tests, and browser/API behavior through a deterministic Rust engine — then emits an inspectable evidence bundle and verdict you can replay. It runs locally on your Mac as a native desktop app, a CLI, and an MCP server: no hosted PR bot, no code leaving your machine, no model grading its own homework.
+Use the Mac app, CLI or MCP server to run checks locally and inspect the evidence behind each verdict. Repository commands can use the network. If you choose an external AI reviewer, its provider can receive the review prompt, diff and relevant code context.
 
 ## How it differs
 
@@ -11,7 +11,7 @@ AI software quality workbench for agent-generated code — desktop-first, local-
 |---|---|---|---|---|
 | **Verdict based on** | Executed evidence — builds, tests, runtime behavior | A model reading the diff | Diff structure + declared claims | A second model's opinion |
 | **Where it runs** | Your Mac — app, CLI, MCP | Vendor cloud | Your CI / GitHub Actions | Wherever you run it |
-| **Your code leaves the machine** | Never | Yes | No | Depends on provider |
+| **Can code leave your machine?** | Checks run locally. External reviews and networked repository commands can send code. | Yes | No | Depends on provider |
 | **Open source** | Yes (MIT) | Mostly no | Yes | Varies |
 
 ## Product Direction

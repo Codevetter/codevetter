@@ -263,6 +263,28 @@ for (const path of ['/verify-ai-generated-code', '/ai-code-review-vs-verificatio
   });
 }
 
+for (const [path, report, label, question, followUp] of [
+  [
+    '/coding-agent-verification',
+    '/unpack/codex',
+    'Codex repository report',
+    'Where would you test a change to the way Codex handles a prompt?',
+    'Follow the prompt through the data flow, then use the testing signals to find an integration test that exercises that path.',
+  ],
+  [
+    '/verify-ai-generated-code',
+    '/unpack/vitest',
+    'Vitest repository report',
+    'Which tests cover a change to browser permissions in Vitest?',
+    'Look for browser jobs in the testing signals. Check their source links and run the relevant tests against your change before calling it verified.',
+  ],
+]) {
+  insertBeforeClosing(verificationContent[path], {
+    markdown: `## Choose a check from the source\n\n${question} Open the [${label}](${report}). ${followUp}\n\n[Browse more Repo Unpack reports](/unpack)`,
+    html: `<h2>Choose a check from the source</h2><p>${question} Open the <a href="${report}" data-log="repo_unpack_opened">${label}</a>. ${followUp}</p><p><a href="/unpack" data-log="repo_unpack_opened">Browse more Repo Unpack reports</a></p>`,
+  });
+}
+
 const formerAvailabilityClaim = 'Solo desktop tier is $0 with a bring-your-own model key';
 const currentAvailability =
   'Apple-silicon macOS build through GitHub Releases; no CodeVetter subscription is currently declared, and model-provider costs are separate';

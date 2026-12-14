@@ -286,6 +286,10 @@
         "title": "Resources",
         "links": [
           {
+            "label": "Repo Unpack reports",
+            "href": "/unpack"
+          },
+          {
             "label": "Verify AI-generated code",
             "href": "/verify-ai-generated-code"
           },
