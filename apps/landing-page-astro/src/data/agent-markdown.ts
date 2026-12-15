@@ -112,7 +112,7 @@ Findings can retain source anchors, command or test evidence, verification state
 Yes. The public synthetic benchmark contains ${benchmark.case_count} hand-labeled cases and ${benchmark.expected_findings_total} expected findings. Its cases, labels, reviewer outputs, and scorer are published so the result can be reproduced.`
   ),
   benchmark: page(
-    'AI code review benchmark for agent-written code',
+    'AI code review benchmark and five pull request exercises',
     '/benchmark',
     `CodeVetter publishes a reproducible recognition benchmark for AI code review and security analysis. Its 27 synthetic cases are designed for transparent issue-type coverage and precise false-positive accounting, not as proof of performance on a large production pull request.
 
@@ -140,7 +140,7 @@ CodeVetter v1 optimizes for reproducibility: every case and expected finding is 
 - CodeVetter: ${benchmarkResults.totalCaught}/${benchmarkResults.totalExpected} findings caught (${(benchmarkResults.catchRate * 100).toFixed(1)}% catch rate), precision ${benchmarkResults.precision.toFixed(3)}, F1 ${benchmarkResults.f1.toFixed(3)}
 - Raw Claude baseline: ${baselineResults.totalCaught}/${baselineResults.totalExpected} findings caught (${(baselineResults.catchRate * 100).toFixed(1)}% catch rate), precision ${baselineResults.precision.toFixed(3)}, F1 ${baselineResults.f1.toFixed(3)}
 
-Use this result as an inspectable check of known-issue recognition. Use the separate real-agent-PR evaluation work for repository-scale claims.
+To reproduce these scores, run \`node scripts/run-public-benchmark.mjs --reviewer=codevetter\` in the [CodeVetter repository](https://github.com/Codevetter/codevetter). This scores saved reviewer output against the synthetic labels.
 
 [Download the benchmark dataset](${SITE_URL}/benchmark/codevetter-benchmark-v1.json).
 
@@ -312,6 +312,8 @@ This is independent appreciation, not endorsement, partnership, code reuse, or f
 }
 
 for (const content of Object.values(verificationContent)) {
+  // Preserve the benchmark generated from the actual scorecard and review exercises above.
+  if (content.path === '/benchmark') continue;
   staticPages[content.path.replace(/^\//, '')] = page(
     content.title,
     content.path,
