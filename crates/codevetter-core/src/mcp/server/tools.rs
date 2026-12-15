@@ -86,6 +86,9 @@ pub(super) fn dispatch_tool(
                 limit,
             )?,
         })),
+        "verification_list_runs" => Ok(crate::commands::run_history::list_run_summaries(
+            connection, repo_path, limit,
+        )?),
         "verification_get_receipt" => {
             let run_id = required_string(&arguments, "run_id")?;
             if run_id.starts_with(preview_receipts::RUN_PREFIX) {
