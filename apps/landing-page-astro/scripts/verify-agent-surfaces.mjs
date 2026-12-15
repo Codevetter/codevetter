@@ -37,6 +37,34 @@ const routes = [...sitemap.matchAll(/<loc>\s*([^<]+)\s*<\/loc>/g)].map((match) =
 const routeSet = new Set(routes.map(canonicalUrl));
 const failures = [];
 
+// A drag-to-Applications install does not put codevetter on a fresh shell PATH.
+const firstCommand =
+  'PATH="/Applications/CodeVetter.app/Contents/MacOS:$PATH" node "$HOME/Downloads/first-check.mjs"';
+for (const asset of ['index.html', 'download.html', 'download.md']) {
+  const content = decodeEntities(fs.readFileSync(path.join(dist, asset), 'utf8'));
+  if (!content.includes(firstCommand))
+    failures.push(`Missing bundled first-check command in ${asset}`);
+  if (asset === 'index.html') {
+    if (!content.includes('href="/download#install"')) failures.push('Missing installation link');
+    continue;
+  }
+  for (const expected of [
+    'Git and Node.js 24',
+    'broken.json',
+    'fixed.json',
+    'passed_with_limits',
+  ]) {
+    if (!content.includes(expected)) failures.push(`Missing ${expected} in ${asset}`);
+  }
+  if (
+    !/github\.com\/Codevetter\/codevetter\/blob\/[a-f0-9]{40}\/examples\/first-check\.mjs/.test(
+      content
+    )
+  ) {
+    failures.push(`Missing pinned sample in ${asset}`);
+  }
+}
+
 // Question and answer URLs are public citations. Check the generated HTML and Markdown together.
 const exerciseHtml = fs.readFileSync(path.join(dist, 'benchmark.html'), 'utf8');
 const exerciseMarkdown = fs.readFileSync(path.join(dist, 'benchmark.md'), 'utf8');

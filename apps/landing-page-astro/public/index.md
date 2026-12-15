@@ -17,6 +17,7 @@ Engineers evaluating or shipping coding-agent changes who need executable eviden
 ## Current availability
 
 - Apple-silicon macOS build through GitHub Releases
+- [Run your first local check](https://codevetter.com/download#first-check) with Git and Node.js 24 or later. No model key needed.
 - Packaged local CLI and stdio MCP sidecars inside the desktop distribution
 - No separately published npm package, hosted verification API, Homebrew cask, or other platform installer
 - Optional provider-backed review sends selected context directly to the provider configured by the user

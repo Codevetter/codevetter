@@ -1,3 +1,4 @@
+import { firstCheck } from './first-check';
 import { reviewMarkdown } from './review-challenge';
 import benchmark from '@/../public/benchmark/codevetter-benchmark-v1.json';
 import results from '@/data/benchmark-results.json';
@@ -86,7 +87,21 @@ The current public release does not contain Intel macOS, Windows, Linux, or
 Homebrew installers. The repository remains available for source inspection
 and local builds.
 
-[Open the latest release](${currentReleaseUrl}).`
+[Open the latest release](${currentReleaseUrl}).
+
+## [Run your first local check](${SITE_URL}/download#first-check)
+
+Drag CodeVetter.app into Applications. ${firstCheck.setup}
+
+[Inspect first-check.mjs](${firstCheck.source}), choose Download raw file on GitHub, and save it as first-check.mjs in Downloads. Run the following command in Terminal.
+
+\`\`\`sh
+${firstCheck.command}
+\`\`\`
+
+This adds the bundled CLI to PATH only for this command. ${firstCheck.results}
+
+[Read the receipts](${firstCheck.receipts}). Optional AI review requires a supported agent CLI and provider access. Your provider may charge for reviews.`
   ),
   faq: page(
     'CodeVetter FAQ',

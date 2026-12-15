@@ -134,11 +134,11 @@
             },
             {
               "kicker": "Bundled CLI",
-              "title": "Run the exact change from *your repository.*",
-              "body": "The Apple-silicon release bundles the codevetter CLI and a local MCP sidecar inside the app. Provider-backed review needs a supported local agent CLI; repository-owned checks remain the verdict boundary.",
+              "title": "Catch a bug. *Verify the fix.*",
+              "body": "A setting defaults to true. What if someone explicitly chooses false? The first check in the download guide catches the bug with one failing test. Both tests pass after the fix. No model key needed.",
               "code": {
-                "label": "zsh — ~/work/auth-service",
-                "code": "# bundled at /Applications/CodeVetter.app/Contents/MacOS/codevetter\n$ codevetter check     --range main...HEAD     --task \"Reject expired sessions\"     --json\n\n✗ fail        pnpm test auth/session.test.ts\n✓ pass        pnpm typecheck\n? unverified  browser refresh journey"
+                "label": "Terminal · after saving first-check.mjs to Downloads",
+                "code": "PATH=\"/Applications/CodeVetter.app/Contents/MacOS:$PATH\" node \"$HOME/Downloads/first-check.mjs\""
               }
             }
           ]
@@ -239,10 +239,10 @@
         {
           "type": "cta",
           "title": "“Looks good” is *not a verdict.*",
-          "lede": "Inspect the evidence contract first, then download the current local desktop build from the GitHub release.",
+          "lede": "Install CodeVetter on an Apple silicon Mac, then run the two-test example with Git and Node.js 24 or later.",
           "primary": {
-            "label": "Open the latest release",
-            "href": "https://github.com/Codevetter/codevetter/releases/latest",
+            "label": "Install and run a first check",
+            "href": "/download#install",
             "icon": "Download"
           },
           "secondary": {
