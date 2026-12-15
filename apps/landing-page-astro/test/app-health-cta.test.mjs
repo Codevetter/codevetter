@@ -54,6 +54,27 @@ test('report sections point at the runnable local check', async () => {
   );
 });
 
+test('only the verification guide follows the free install with a separate pilot', async () => {
+  const source = await readFile(new URL('src/data/verification-content.ts', appRoot), 'utf8');
+  const guide = source
+    .split("'/coding-agent-verification': {")[1]
+    .split("'/verify-ai-generated-code': {")[0];
+  const destination =
+    'https://sassmaker.com/?utm_source=codevetter&utm_medium=referral&utm_campaign=verification_pilot#commission-title';
+  assert.ok(guide.includes('[install CodeVetter](/download).'));
+  assert.ok(guide.includes('verification_install_opened'));
+  assert.ok(guide.includes(`verification pilot](${destination})`));
+  assert.ok(
+    guide.includes(
+      `href="${destination.replaceAll('&', '&amp;')}" data-log="verification_pilot_opened"`
+    )
+  );
+  assert.ok(
+    guide.indexOf('verification_install_opened') < guide.indexOf('verification_pilot_opened')
+  );
+  assert.equal(source.split('verification_pilot_opened').length, 2);
+});
+
 for (const [page, event] of [
   ['/', 'benchmark_opened'],
   ['/benchmark/optimization', 'benchmark_opened'],
@@ -64,6 +85,7 @@ for (const [page, event] of [
   ['/coding-agent-verification', 'verification_recipe_opened'],
   ['/coding-agent-verification', 'verification_proof_opened'],
   ['/coding-agent-verification', 'verification_install_opened'],
+  ['/coding-agent-verification', 'verification_pilot_opened'],
   ['/articles/react-hydration-hidden-root-regression', 'verification_proof_opened'],
   ['/articles/react-hydration-hidden-root-regression', 'verification_recipe_opened'],
   ['/articles/react-hydration-hidden-root-regression', 'verification_install_opened'],
