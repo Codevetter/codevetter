@@ -23,6 +23,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
 };
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 pub const DEFAULT_MAX_ELEMENTS: usize = 80;
@@ -45,6 +46,7 @@ pub struct Browser {
     page: Page,
     handler: JoinHandle<()>,
     request_guard: Option<JoinHandle<()>>,
+    guard_drain: mpsc::Sender<oneshot::Sender<()>>,
     blocked_requests: Arc<AtomicUsize>,
     interception_errors: Arc<AtomicUsize>,
     profile_dir: PathBuf,
@@ -197,6 +199,7 @@ impl Browser {
 
         let blocked_requests = Arc::new(AtomicUsize::new(0));
         let interception_errors = Arc::new(AtomicUsize::new(0));
+        let (guard_drain, mut drains) = mpsc::channel::<oneshot::Sender<()>>(1);
         let request_guard = if let Some(origin) = allowed_origin {
             let mut requests = match page.event_listener::<EventRequestPaused>().await {
                 Ok(requests) => requests,
@@ -211,7 +214,28 @@ impl Browser {
             let blocked = blocked_requests.clone();
             let errors = interception_errors.clone();
             Some(tokio::spawn(async move {
-                while let Some(event) = requests.next().await {
+                let mut pending: Option<oneshot::Sender<()>> = None;
+                loop {
+                    // Acknowledge only from the task that finishes the CDP command.
+                    // Each additional request restarts the quiet period.
+                    let event = tokio::select! {
+                        biased;
+                        next = requests.next() => match next {
+                            Some(event) => event,
+                            None => break,
+                        },
+                        drain = drains.recv(), if pending.is_none() => {
+                            let Some(reply) = drain else { break };
+                            pending = Some(reply);
+                            continue;
+                        },
+                        _ = tokio::time::sleep(Duration::from_millis(250)), if pending.is_some() => {
+                            if let Some(reply) = pending.take() {
+                                let _ = reply.send(());
+                            }
+                            continue;
+                        }
+                    };
                     let failed = if loopback_request_allowed(
                         &event.request.url,
                         &event.request.method,
@@ -247,6 +271,7 @@ impl Browser {
             page,
             handler: handler_task,
             request_guard,
+            guard_drain,
             blocked_requests,
             interception_errors,
             profile_dir,
@@ -324,7 +349,28 @@ impl Browser {
         })
     }
 
+    async fn drain_guard(&self) -> Result<(), String> {
+        let (reply, ack) = oneshot::channel();
+        let drained = tokio::time::timeout(Duration::from_secs(3), async {
+            self.guard_drain.send(reply).await.ok()?;
+            ack.await.ok()
+        })
+        .await;
+        if !matches!(drained, Ok(Some(()))) {
+            return Err("Browser request interception did not settle.".into());
+        }
+        Ok(())
+    }
+
     pub async fn generic_page_smoke(&self, url: &str) -> Result<GenericPageSmoke, String> {
+        if self.request_guard.is_some() {
+            // A previous failed probe can leave a live document and timers.
+            self.page
+                .goto("about:blank")
+                .await
+                .map_err(|error| format!("reset guarded page: {error}"))?;
+            self.drain_guard().await?;
+        }
         let blocked_before = self.blocked_requests.load(Ordering::Relaxed);
         let errors_before = self.interception_errors.load(Ordering::Relaxed);
         let mut console_events = self
@@ -414,6 +460,16 @@ JSON.stringify((() => {
             .await
             .map_err(|error| format!("page.get_title() failed: {error}"))?
             .unwrap_or_default();
+        if self.request_guard.is_some() {
+            self.drain_guard().await?;
+            // Stop the document before sealing this route's counts. Drain events
+            // generated during teardown before the next route can start.
+            self.page
+                .goto("about:blank")
+                .await
+                .map_err(|error| format!("stop guarded page: {error}"))?;
+            self.drain_guard().await?;
+        }
         if self
             .request_guard
             .as_ref()
@@ -594,7 +650,7 @@ mod loopback_policy_tests {
                     let path = String::from_utf8_lossy(&request[..length]);
                     let body = if path.starts_with("GET /guarded ") {
                         format!(
-                            "<p>Synthetic preview</p><img src=\"http://{outside_address}/pixel\">"
+                            "<p>Synthetic preview</p><script>setTimeout(() => new Image().src = 'http://{outside_address}/pixel', 200)</script>"
                         )
                     } else {
                         "<p>Synthetic clean preview</p>".into()
