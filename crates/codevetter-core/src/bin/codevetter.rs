@@ -1293,6 +1293,7 @@ fn render_human_retention(receipt: &SessionRetentionReceipt) -> String {
                 result["checkpointed"].as_bool(),
                 result["vacuumed"].as_bool(),
             ) {
+                _ if result["graph_packing"]["error"].is_string() => "Structural graph packing failed",
                 _ if result["checkpoint_error"].is_string() => "Session archive checkpoint failed",
                 _ if result["audit_error"].is_string() => "Session archive audit write failed",
                 (Some(false), Some(true)) => "Session archive compacted. Checkpoint deferred.",
