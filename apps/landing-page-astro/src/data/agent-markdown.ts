@@ -1,3 +1,4 @@
+import { reviewMarkdown } from './review-challenge';
 import benchmark from '@/../public/benchmark/codevetter-benchmark-v1.json';
 import results from '@/data/benchmark-results.json';
 import examples from '@/data/xray-examples.json';
@@ -141,7 +142,9 @@ CodeVetter v1 optimizes for reproducibility: every case and expected finding is 
 
 Use this result as an inspectable check of known-issue recognition. Use the separate real-agent-PR evaluation work for repository-scale claims.
 
-[Download the benchmark dataset](${SITE_URL}/benchmark/codevetter-benchmark-v1.json).`
+[Download the benchmark dataset](${SITE_URL}/benchmark/codevetter-benchmark-v1.json).
+
+${reviewMarkdown(SITE_URL + '/benchmark')}`
   ),
   optimize: page(
     'Optimize local application flows with runtime evidence',
