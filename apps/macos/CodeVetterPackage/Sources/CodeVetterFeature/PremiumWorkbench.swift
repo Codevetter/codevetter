@@ -4,10 +4,12 @@ import SaaSMakerUI
 import UniformTypeIdentifiers
 
 @MainActor
-public func makeWorkbenchHostingController(model: WorkbenchModel, contentSize: NSSize)
+public func makeWorkbenchHostingController(
+  model: WorkbenchModel, contentSize: NSSize, appHealth: CodeVetterAppHealth? = nil
+)
   -> NSHostingController<PremiumWorkbenchRootView>
 {
-  let controller = NSHostingController(rootView: PremiumWorkbenchRootView(model: model))
+  let controller = NSHostingController(rootView: PremiumWorkbenchRootView(model: model, appHealth: appHealth))
   // AppKit owns the resizable window. SwiftUI's inferred minimum can become taller
   // than the display when the import landing is measured without a width proposal.
   controller.sizingOptions = []
@@ -19,8 +21,11 @@ public struct PremiumWorkbenchRootView: View {
   @Bindable private var model: WorkbenchModel
   @Environment(\.colorScheme) private var colorScheme
 
-  public init(model: WorkbenchModel) {
+  private let appHealth: CodeVetterAppHealth?
+
+  public init(model: WorkbenchModel, appHealth: CodeVetterAppHealth? = nil) {
     self.model = model
+    self.appHealth = appHealth
   }
 
   public var body: some View {
@@ -55,7 +60,7 @@ public struct PremiumWorkbenchRootView: View {
       case .runs:
         RunsWorkspaceView(model: model)
       case .settings:
-        PremiumSettingsView(model: model)
+        PremiumSettingsView(model: model, appHealth: appHealth)
       }
     }
     .smTheme(EvidenceStyle.palette(for: colorScheme))
