@@ -9,7 +9,7 @@ use base64::{engine::general_purpose, Engine as _};
 use chromiumoxide::cdp::browser_protocol::fetch::{
     ContinueRequestParams, EventRequestPaused, FailRequestParams,
 };
-use chromiumoxide::cdp::browser_protocol::network::ErrorReason;
+use chromiumoxide::cdp::browser_protocol::network::{ErrorReason, EventWebSocketCreated};
 use chromiumoxide::cdp::browser_protocol::page::{
     CaptureScreenshotFormat, CaptureScreenshotParams,
 };
@@ -171,9 +171,30 @@ impl Browser {
             .map_err(|e| format!("create profile dir {profile_dir:?}: {e}"))?;
 
         let mut builder = BrowserConfig::builder().user_data_dir(&profile_dir);
-        if allowed_origin.is_some() {
-            builder = builder.arg("--no-proxy-server").enable_request_intercept();
-        }
+        // Fetch does not pause WebSocket handshakes. Route everything except
+        // the pinned HTTP(S) origin to a local listener that never forwards.
+        let deny_proxy = if let Some(origin) = &allowed_origin {
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .map_err(|e| format!("bind local deny proxy: {e}"))?;
+            let addr = listener
+                .local_addr()
+                .map_err(|e| format!("read deny proxy address: {e}"))?;
+            let host = origin.host_str().ok_or("missing preview host")?;
+            let port = origin
+                .port_or_known_default()
+                .ok_or("missing preview port")?;
+            builder = builder
+                .arg(format!("--proxy-server=http://{addr}"))
+                .arg(format!(
+                    "--proxy-bypass-list=<-loopback>;{}://{host}:{port}",
+                    origin.scheme()
+                ))
+                .enable_request_intercept();
+            Some(listener)
+        } else {
+            None
+        };
         let config = builder
             .build()
             .map_err(|e| format!("BrowserConfig build failed: {e}"))?;
@@ -200,7 +221,11 @@ impl Browser {
         let blocked_requests = Arc::new(AtomicUsize::new(0));
         let interception_errors = Arc::new(AtomicUsize::new(0));
         let (guard_drain, mut drains) = mpsc::channel::<oneshot::Sender<()>>(1);
-        let request_guard = if let Some(origin) = allowed_origin {
+        let request_guard = if let (Some(origin), Some(proxy)) = (allowed_origin, deny_proxy) {
+            let mut sockets = page
+                .event_listener::<EventWebSocketCreated>()
+                .await
+                .map_err(|e| format!("listen for WebSocket attempts: {e}"))?;
             let mut requests = match page.event_listener::<EventRequestPaused>().await {
                 Ok(requests) => requests,
                 Err(error) => {
@@ -220,6 +245,11 @@ impl Browser {
                     // Each additional request restarts the quiet period.
                     let event = tokio::select! {
                         biased;
+                        socket = sockets.next() => {
+                            if socket.is_none() { break; }
+                            blocked.fetch_add(1, Ordering::Relaxed);
+                            continue;
+                        },
                         next = requests.next() => match next {
                             Some(event) => event,
                             None => break,
@@ -234,7 +264,12 @@ impl Browser {
                                 let _ = reply.send(());
                             }
                             continue;
-                        }
+                        },
+                        accepted = proxy.accept() => {
+                            if accepted.is_err() { break; }
+                            // Drop the connection without reading or forwarding data.
+                            continue;
+                        },
                     };
                     let failed = if loopback_request_allowed(
                         &event.request.url,
@@ -462,13 +497,8 @@ JSON.stringify((() => {
             .unwrap_or_default();
         if self.request_guard.is_some() {
             self.drain_guard().await?;
-            // Stop the document before sealing this route's counts. Drain events
-            // generated during teardown before the next route can start.
-            self.page
-                .goto("about:blank")
-                .await
-                .map_err(|error| format!("stop guarded page: {error}"))?;
-            self.drain_guard().await?;
+            // Keep the document available for failure screenshots. The next
+            // probe resets it and drains old events before taking its baseline.
         }
         if self
             .request_guard
@@ -652,6 +682,8 @@ mod loopback_policy_tests {
                         format!(
                             "<p>Synthetic preview</p><script>setTimeout(() => new Image().src = 'http://{outside_address}/pixel', 200)</script>"
                         )
+                    } else if path.starts_with("GET /socket ") {
+                        format!("<p>Socket preview</p><script>new WebSocket('ws://{outside_address}/socket')</script>")
                     } else {
                         "<p>Synthetic clean preview</p>".into()
                     };
@@ -667,11 +699,15 @@ mod loopback_policy_tests {
         let origin = reqwest::Url::parse(&base).unwrap();
         let browser = Browser::launch_with_origin_guard(origin).await.unwrap();
         let guarded = browser.generic_page_smoke(&format!("{base}/guarded")).await;
+        let captured = browser.snapshot(SnapshotOpts::default()).await;
+        let socket = browser.generic_page_smoke(&format!("{base}/socket")).await;
         let clean = browser.generic_page_smoke(&format!("{base}/clean")).await;
         browser.close().await.unwrap();
         preview_task.abort();
 
         assert!(guarded.unwrap().blocked_requests >= 1);
+        assert_eq!(captured.unwrap().url, format!("{base}/guarded"));
+        assert!(socket.unwrap().blocked_requests >= 1);
         let clean = clean.unwrap();
         assert!(clean.body_visible && clean.body_text_present);
         assert_eq!(clean.blocked_requests, 0);
