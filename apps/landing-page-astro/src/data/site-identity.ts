@@ -10,10 +10,11 @@ export const siteIdentity = {
     '- [AI catalog](https://codevetter.com/.well-known/ai-catalog.json)',
     '- [Agent skills index](https://codevetter.com/.well-known/agent-skills/index.json)',
     '- [Local verification skill](https://codevetter.com/.well-known/agent-skills/codevetter-local-verification/SKILL.md)',
+    '- [Five review exercises and source links](https://codevetter.com/benchmark#review-key)',
     '- [Pricing and availability](https://codevetter.com/pricing.md)',
   ],
   contact: 'sarthakagrawal@agentmail.to',
   trainingAllowed: true,
-  updatedAt: '2026-10-26',
+  updatedAt: '2026-12-15',
   excludedPaths: ['/admin', '/auth', '/dashboard', '/api'],
 };

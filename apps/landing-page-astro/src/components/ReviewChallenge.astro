@@ -1,66 +1,12 @@
 ---
-import corpus from '../../../../benchmarks/agent-prs/public-copilot-corpus.json';
-
-const challenges = [
-  {
-    review: '3646349056',
-    title: 'A price can be a number or a numeric string.',
-    snippet: 'price: { type: ["number", "string"] }',
-    question: 'Which input exposes the validation gap?',
-    options: ['"3.25"', '"3oops"', '0'],
-    answer: 1,
-    explanation: 'The schema accepts any string. The cost parser reads “3oops” as 3. Reject trailing text before calculating the price.',
-  },
-  {
-    review: '3650200676',
-    title: 'A Java workflow builds on a self-hosted runner.',
-    snippet: 'setup-java → mvn package',
-    question: 'Which runner exposes the missing dependency?',
-    options: ['A clean JDK install without Maven', 'A JDK with Maven already on PATH', 'A runner with an empty Maven cache'],
-    answer: 0,
-    explanation: 'The setup step supplies a JDK. The build also needs a Maven executable. Test on a clean runner and install Maven explicitly or use a wrapper.',
-  },
-  {
-    review: '3648135740',
-    title: 'A refactor should preserve error handling.',
-    snippet: 'files, err := os.ReadDir(path)\nif err != nil { return nil, nil }',
-    question: 'The caller tries a fallback log for an empty directory. Which check catches the regression?',
-    options: ['Read a directory containing two logs', 'Read an empty directory', 'Deny directory access with a fallback log available'],
-    answer: 2,
-    explanation: 'An unreadable directory looks empty after the refactor. The caller may return a fallback log where the original scan stopped immediately.',
-  },
-  {
-    review: '3649829225',
-    title: 'The compiler emits a new default server version.',
-    snippet: 'github-mcp-server:v1.6.0 → v1.7.0',
-    question: 'The compiler builds. Which check catches stale expected output?',
-    options: ['Compile the existing Wasm golden fixtures and compare', 'Parse the new version as a semantic version', 'Check that the new image exists'],
-    answer: 0,
-    explanation: 'Thirteen stored outputs still named v1.6.0. The golden tests compare the generated version literally. Review the changed outputs before accepting them.',
-  },
-  {
-    review: '3648153850',
-    title: 'A browser compiler recovers from a panic.',
-    snippet: 'compileWorkflow(input) → Promise',
-    question: 'Which test catches a promise that hangs after a panic?',
-    options: ['Compile invalid input and check for a syntax error', 'Trigger a panic and assert the promise rejects before a deadline', 'Compile two valid workflows in parallel'],
-    answer: 1,
-    explanation: 'An ordinary error skips the panic handler. Inject a panic and check for the expected rejection within a time limit so a hanging promise fails the test.',
-  },
-].map((challenge) => {
-  const record = corpus.cases.find((item) => item.ground_truth[0].id === 'review-' + challenge.review);
-  if (!record || record.ground_truth[0].adjudication !== 'confirmed') {
-    throw new Error('Missing confirmed review ' + challenge.review);
-  }
-  return { ...challenge, source: record.source.pr_url + '#discussion_r' + challenge.review };
-});
+import { challenges, scoring } from '@/data/review-challenge';
 ---
 
-<section id="review-challenge" aria-labelledby="challenge-title" class="mt-9" hidden>
+<section id="review-challenge" aria-labelledby="challenge-title" class="mt-9">
   <h2 id="challenge-title" class="text-xl font-semibold text-white">Would you merge this?</h2>
-  <p class="intro">Pick the check that catches each bug. These five simplified examples come from public reviews of Copilot changes in github/gh-aw. Your score is separate from the synthetic benchmark.</p>
+  <p class="intro">These five exercises come from public reviews of Copilot pull requests in github/gh-aw. {scoring}</p>
   {challenges.map((item, index) => (
-    <div class="case" hidden={index !== 0} data-answer={item.answer}>
+    <div class="case" hidden data-answer={item.answer}>
       <p class="progress">Case {index + 1} of {challenges.length}</p>
       <h3 tabindex="-1">{item.title}</h3>
       <pre><code>{item.snippet}</code></pre>
@@ -74,6 +20,7 @@ const challenges = [
       </fieldset>
       <div class="feedback" hidden tabindex="-1">
         <strong></strong> {item.explanation}
+        <a href={`#${item.answerId}`}>Link to this answer</a>
         <a href={item.source} target="_blank" rel="noopener noreferrer">Read the original review ↗</a>
       </div>
       {index < challenges.length - 1 && <button type="button" class="next" hidden>Next case →</button>}
@@ -84,6 +31,32 @@ const challenges = [
     <button type="button" class="share">Copy score and challenge link</button>
     <span role="status"></span>
     <button type="button" class="retry">Try again</button>
+  </div>
+  <div class="key" id="review-key">
+    <h3>Answer key and sources</h3>
+    <p>Open a case to read the choices. Reveal the answer when you’re ready.</p>
+    {challenges.map((item, index) => (
+      <details>
+        <summary>{index + 1}. {item.title}</summary>
+        <div class="prompt" id={item.questionId}>
+          <a href={'#' + item.questionId}>Link to question {index + 1}</a>
+          <pre><code>{item.snippet}</code></pre>
+          <p>{item.question}</p>
+          <ol type="A">
+            {item.options.map((option) => <li>{option}</li>)}
+          </ol>
+          <details>
+            <summary>Show answer {index + 1}</summary>
+            <div id={item.answerId} class="answer">
+              <p><strong>Answer {'ABC'[item.answer]} · {item.options[item.answer]}</strong></p>
+              <p>{item.explanation}</p>
+              <a href={'#' + item.answerId}>Link to answer {index + 1}</a>
+              <a href={item.source}>Original review on GitHub ↗</a>
+            </div>
+          </details>
+        </div>
+      </details>
+    ))}
   </div>
   <a href="/coding-agent-verification" data-log="verification_recipe_opened">Run a local pagination check →</a>
 </section>
@@ -145,7 +118,7 @@ const challenges = [
     for (const part of challenge.querySelectorAll<HTMLElement>('.feedback, .next')) part.hidden = true;
     showCase(0);
   });
-  challenge.hidden = false;
+  cases[0].hidden = false;
 </script>
 
 <style>
@@ -170,5 +143,15 @@ const challenges = [
   a:hover, .next:hover, .retry:hover, .share:hover { text-decoration: underline; }
   .feedback a { display: block; width: fit-content; }
   .summary { display: flex; align-items: baseline; gap: 0 1rem; flex-wrap: wrap; overflow-wrap: anywhere; }
+  .key { margin: 1.25rem 0 .5rem; }
+  .key, .prompt, .answer { scroll-margin-top: 7rem; }
+  .key > p { margin: .35rem 0 .85rem; }
+  .key > details { border-top: 1px solid var(--color-line); }
+  summary { cursor: pointer; padding: .75rem 0; color: var(--color-text); }
+  .prompt { padding: 0 0 .75rem 1rem; }
+  .prompt ol { list-style: upper-alpha; padding-left: 1.6rem; margin-top: .5rem; }
+  .prompt summary, .prompt li::marker { color: var(--color-accent); }
+  .prompt a { margin: 0 1rem 0 0; padding: .55rem 0; }
+  .answer strong { color: var(--color-text); }
   .summary[hidden] { display: none; }
 </style>
