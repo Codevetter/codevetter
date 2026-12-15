@@ -1,5 +1,6 @@
 pub mod analysis;
 pub mod api;
+pub mod compact;
 mod contracts;
 pub mod extract;
 pub mod interchange;
@@ -7,6 +8,7 @@ pub mod language;
 pub mod legacy;
 pub(crate) mod metrics;
 mod packed_storage;
+pub use packed_storage::pack_superseded_snapshots;
 pub mod query;
 pub mod resolve;
 pub mod service;

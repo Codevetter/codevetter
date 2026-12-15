@@ -28,7 +28,7 @@ struct StructuralGraphQueryIndex {
     node_count: usize,
 }
 
-static QUERY_INDEXES: OnceLock<Mutex<HashMap<String, Arc<StructuralGraphQueryIndex>>>> =
+static QUERY_INDEXES: OnceLock<Mutex<HashMap<u64, Arc<StructuralGraphQueryIndex>>>> =
     OnceLock::new();
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]

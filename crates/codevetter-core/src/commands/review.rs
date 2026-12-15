@@ -4265,7 +4265,8 @@ mod tests {
                         origin: GraphOrigin::Syntax,
                         sources: vec![source.clone()],
                     },
-                ],
+                ]
+                .into(),
                 edges: vec![StructuralGraphEdge {
                     id: "edge:file-review-function-review".to_string(),
                     from: "file:review".to_string(),
