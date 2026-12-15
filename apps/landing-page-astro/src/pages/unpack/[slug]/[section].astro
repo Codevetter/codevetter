@@ -1,5 +1,6 @@
 ---
 import Layout from '@/layouts/Layout.astro';
+import { railsGuide } from '@/data/rails-guide';
 import reports from '@/data/unpack-reports.json';
 import SECTION_TITLES from '@/data/unpack-sections.json';
 
@@ -20,6 +21,7 @@ export function getStaticPaths() {
 }
 
 const { report, section, sectionKey, title } = Astro.props;
+const steps = sectionKey === 'behavior_traces' ? railsGuide(report)?.steps : undefined;
 ---
 
 <Layout
@@ -59,7 +61,7 @@ const { report, section, sectionKey, title } = Astro.props;
       <p class="summary">{section.summary}</p>
       <ul>
         {section.claims.map((c) => (
-          <li>
+          <li id={steps?.find((step) => step.claim === c.claim)?.id}>
             {c.claim}
             {c.kind === 'inference' && <span class="dim"> (inferred)</span>}
             <div class="sources">
