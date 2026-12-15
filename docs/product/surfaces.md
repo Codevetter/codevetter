@@ -20,10 +20,10 @@ language, loading/empty/error treatment, and keyboard-sized click targets.
 | Runs | `PremiumInvocationRunsView.swift`, `PremiumWorkbench.swift` | Explicit skill invocation history and integrity inspection; saved verification receipts remain separate. |
 | Settings | `PremiumSettingsView.swift` | Accounts, agents, MCP, rubrics, memories, history roots, updater/about, and other configuration. |
 
-The app source lives in
-`apps/macos/CodeVetterPackage/Sources/CodeVetterFeature/`. `ContentView.swift`
-owns navigation; `PremiumPageHeader.swift` and `EvidenceStyle.swift` own the
-shared page grammar.
+The Mac app source lives in the
+[CodeVetterFeature folder](https://github.com/Codevetter/codevetter/tree/main/apps/macos/CodeVetterPackage/Sources/CodeVetterFeature).
+`ContentView.swift` controls navigation. `PremiumPageHeader.swift` and
+`EvidenceStyle.swift` define the shared page layout and styles.
 
 ## Synchronized interfaces
 
