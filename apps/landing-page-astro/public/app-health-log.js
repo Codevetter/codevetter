@@ -19,16 +19,54 @@
     var f = e.target; if (!f || f.tagName !== "FORM") return;
     send("form.submitted", { title: f.id || f.getAttribute("name") || f.getAttribute("action") || "form", props: { page: location.pathname } });
   }, true);
+  // Keep existing capture attribution, but let page handlers cancel navigation first.
+  var handoffs = new WeakMap();
+  var activations = new Set([
+    "benchmark_opened", "repo_unpack_opened", "verification_recipe_opened",
+    "verification_proof_opened", "verification_install_opened", "verification_pilot_opened"
+  ]);
   document.addEventListener("click", function (e) {
     var t = e.target && e.target.closest ? e.target.closest("[data-log]") : null;
     var name = t && t.getAttribute("data-log");
     if (name) {
       send(name, { title: (t.textContent || "").trim().slice(0, 120) || name, props: { page: location.pathname } });
       try {
-        if (window.appHealth && typeof window.appHealth.track === "function") window.appHealth.track(name);
+        var tracker = window.appHealth;
+        if (!tracker || typeof tracker.track !== "function") return;
+        tracker.track(name);
+        if (activations.has(name) && t.tagName === "A" && typeof tracker.flushForNavigation === "function") {
+          handoffs.set(e, { link: t, tracker: tracker });
+        }
       } catch (_) {}
     }
   }, true);
+  window.addEventListener("click", async function (e) {
+    var pending = handoffs.get(e);
+    if (!pending || !e.cancelable || e.defaultPrevented || e.button !== 0 ||
+        e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    var link = pending.link;
+    if (!link.isConnected || !link.matches("a[href]") ||
+        link.matches("[download],[target],[ping],[referrerpolicy],[rel~=noreferrer],[attributionsrc]") ||
+        document.querySelector("base[target]")) return;
+    var url = link.href;
+    if (!/^https?:/i.test(url) || url.split("#")[0] === location.href.split("#")[0]) return;
+
+    e.preventDefault();
+    var timer;
+    try {
+      var limit = new Promise(function (resolve) { timer = setTimeout(resolve, 180); });
+      var sent = await Promise.race([pending.tracker.flushForNavigation(), limit]);
+      // Reuse the same queued batch on explicit refusal, never re-track the click.
+      if (sent === false && typeof pending.tracker.flush === "function") {
+        await Promise.race([pending.tracker.flush(), limit]);
+      }
+    } catch (_) {
+      // Analytics must never block the link.
+    } finally {
+      clearTimeout(timer);
+      location.assign(url);
+    }
+  });
   window.addEventListener("error", function (e) {
     send("client.error", { level: "error", title: String(e.message || "error").slice(0, 200), props: { page: location.pathname } });
   });
