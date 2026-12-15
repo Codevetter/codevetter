@@ -48,7 +48,7 @@ const privacyProviderList = PROVIDERS.join(', ');
 const privacyProviderSentence = `When you run a review, CodeVetter sends your code + the review prompt to whichever provider (${privacyProviderList}) you've picked. Their privacy policy applies.`;
 
 /** ISO date shown on both surfaces. Bump it whenever the text below changes. */
-const privacyLastUpdated = '2026-12-04';
+const privacyLastUpdated = '2026-12-15';
 
 /** The `Last updated:` line rendered at the top of both surfaces. */
 const privacyLastUpdatedLine = `Last updated: ${privacyLastUpdated}.`;
@@ -89,13 +89,14 @@ export const privacyPolicy = {
     {
       heading: 'Crash and usage telemetry',
       paragraphs: [
-        'Native usage sharing is off by default. In builds configured for App Health, you can enable anonymous foreground sessions in Settings → General. CodeVetter sends a random session identifier and foreground presence to App Health while the setting is enabled. Turning it off stops new requests and retries. A request already in flight may finish. Repository data, prompts, review results, logs, and crash reports are excluded.',
+        'The v1.16.15 source includes a launch event and foreground activity signals for builds configured with App Health. That version has no sharing switch. Builds without App Health configuration skip these signals.',
+        'In source builds that include the sharing switch, usage sharing starts off. If App Health is configured, you can enable anonymous foreground sessions in Settings → General. CodeVetter sends a random session identifier and foreground presence to App Health while the setting is enabled. Turning it off stops new requests and retries. A request already in flight may finish. Repository data, prompts, review results, logs, and crash reports are excluded.',
       ],
     },
     {
       heading: 'Public website analytics',
       paragraphs: [
-        'The public codevetter.com marketing and benchmark pages use PostHog and Microsoft Clarity to understand page visits and interactions. Those pages have no repository upload or CodeVetter account surface.',
+        'The marketing and benchmark pages on codevetter.com load PostHog and App Health to measure visits and interactions, including selected link clicks. These pages have no repository upload or CodeVetter sign-in. The desktop sharing switch only affects the app.',
       ],
     },
     {
