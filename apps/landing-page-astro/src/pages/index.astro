@@ -63,8 +63,11 @@ const analytics = between(
     <Fragment set:html={jsonLd + analytics} />
     <script is:inline>
       document.addEventListener('DOMContentLoaded', () => {
-        for (const link of document.querySelectorAll('a[href="/benchmark"]')) {
+        for (const link of document.querySelectorAll('a[href="/benchmark"], a[href="/benchmark#review-challenge"]')) {
           link.setAttribute('data-log', 'benchmark_opened');
+        }
+        for (const link of document.querySelectorAll('a[href="/unpack"]')) {
+          link.setAttribute('data-log', 'repo_unpack_opened');
         }
       });
     </script>

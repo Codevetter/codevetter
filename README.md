@@ -1,9 +1,34 @@
 <!-- generated-by: gsd-doc-writer -->
 # CodeVetter
 
-AI software quality workbench for agent-generated code — desktop-first, local-first, and focused on finding bugs that normal AI review misses.
+CodeVetter runs builds, tests and browser or API checks against a coding agent’s changes. [Try five code review cases in your browser](https://codevetter.com/benchmark#review-challenge) to see which checks catch real bugs. No installation or account required.
 
-**Verify AI-generated code with execution evidence, not another LLM opinion.** CodeVetter checks a coding agent's changes by actually exercising them — running builds, tests, and browser/API behavior through a deterministic Rust engine — then emits an inspectable evidence bundle and verdict you can replay. It runs locally on your Mac as a native desktop app, a CLI, and an MCP server: no hosted PR bot, no code leaving your machine, no model grading its own homework.
+Use the Mac app, CLI or MCP server to run checks locally and inspect the evidence behind each verdict. Repository commands can use the network. If you choose an external AI reviewer, its provider can receive the review prompt, diff and relevant code context.
+
+## Run your first local check
+
+On an Apple-silicon Mac with macOS 14 or later, put the [CodeVetter CLI](docs/product/mcp-setup.md) on your PATH. With Git and Node.js 24 or later, inspect the [standalone sample](examples/first-check.mjs), then download and run it. No project dependencies or model keys are needed.
+
+```sh
+sample=$(mktemp -d) &&
+  curl -fsSL https://raw.githubusercontent.com/Codevetter/codevetter/main/examples/first-check.mjs \
+    -o "$sample/first-check.mjs" &&
+  node "$sample/first-check.mjs"
+```
+
+The sample creates a temporary Git repository and prints its location. A setting defaults to `true`, but `value || true` also overwrites an explicit `false`. CodeVetter catches that regression in `broken.json` (one of two tests passes). The fix uses `value ?? true`. Both tests pass in `fixed.json`. The sample checks the commit IDs and the failed test name before accepting the result. Both receipts remain beside the sample repository.
+
+In each receipt, `source.head_sha` identifies the commit and `stages.correctness.evidence.capture.selection.counts` shows how many tests ran. Look for `preserve explicit false` in the broken receipt’s `stages.correctness.evidence.observed`. The fixed check starts at the broken commit, so its `source.base_sha` should match the earlier `source.head_sha`.
+
+**Try your own change.** In a clean, trusted repository with two commits, replace the task and path with your own Node test. The test runs with your local permissions. Run this from the repository root.
+
+```sh
+codevetter check --range 'HEAD^..HEAD' --tests-only --agent codex \
+  --task 'Preserve explicit false and default missing settings to true' \
+  --test-adapter node-test --test-target settings.test.mjs --json
+```
+
+`--tests-only` skips the reviewer and performance checks. Exit 0 means `passed_with_limits` for the selected tests. Inspect the verdict and evidence on a nonzero exit. A missing or inconclusive check does not establish a regression.
 
 ## How it differs
 
@@ -11,7 +36,7 @@ AI software quality workbench for agent-generated code — desktop-first, local-
 |---|---|---|---|---|
 | **Verdict based on** | Executed evidence — builds, tests, runtime behavior | A model reading the diff | Diff structure + declared claims | A second model's opinion |
 | **Where it runs** | Your Mac — app, CLI, MCP | Vendor cloud | Your CI / GitHub Actions | Wherever you run it |
-| **Your code leaves the machine** | Never | Yes | No | Depends on provider |
+| **Can code leave your machine?** | Checks run locally. External reviews and networked repository commands can send code. | Yes | No | Depends on provider |
 | **Open source** | Yes (MIT) | Mostly no | Yes | Varies |
 
 ## Product Direction
@@ -85,7 +110,7 @@ pnpm install
 
 Development requires Xcode, Swift, Rust, Node.js, and pnpm.
 
-## Quick Start
+## Development quick start
 
 1. Install dependencies (see above)
 2. Build the Rust CLI and open the native workspace:

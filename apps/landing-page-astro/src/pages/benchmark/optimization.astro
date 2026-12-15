@@ -20,14 +20,16 @@ const tone = {
   <main class="mx-auto min-h-screen max-w-5xl px-6 pb-24 pt-36 text-[--color-text]">
     <header class="max-w-3xl">
       <a class="font-mono text-xs text-[#9297a1] hover:text-[--color-accent]" href="/benchmark" data-log="benchmark_opened">← Code-review benchmark</a>
-      <p class="mt-8 font-mono text-xs uppercase tracking-[0.16em] text-[--color-accent]">Optimization proof · observed 2026-08-14</p>
-      <h1 class="mt-4 text-5xl font-bold tracking-[-0.04em] text-white md:text-6xl">Every project gets its own evidence boundary.</h1>
+      <p class="mt-8 font-mono text-xs uppercase tracking-[0.16em] text-[--color-accent]">Local trials · August 14, 2026</p>
+      <h1 class="mt-4 text-5xl font-bold tracking-[-0.04em] text-white md:text-6xl">Which optimizations held up?</h1>
       <p class="mt-6 max-w-[70ch] text-base leading-8 text-[--color-text-dim]">
-        These are separate local trials, not one blended headline. Each page names the exact flow,
-        revision, source candidate, patch cost, correctness scope, repeated measurement, decision,
-        availability, and limitation. A rejected experiment remains visible.
+        See what changed in three projects, which checks protected the original behavior,
+        and why we rejected one patch. Each trial includes repeated measurements and its limits.
       </p>
-      <a class="mt-7 inline-flex h-10 items-center border border-[--color-line-2] px-4 text-sm text-white hover:border-[--color-accent]/50" href="/optimize">How Optimize works</a>
+      <div class="mt-7 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+        <a class="inline-flex h-11 items-center border border-[--color-line-2] px-4 text-white hover:border-[--color-accent]/50" href="/optimize">How Optimize works</a>
+        <a class="inline-flex min-h-11 items-center text-(--color-accent) hover:underline" href="/benchmark#review-challenge" data-log="benchmark_opened">Pick the right check in 5 PRs →</a>
+      </div>
     </header>
 
     <section class="mt-20 border-t border-[--color-line]" aria-labelledby="project-case-studies">
