@@ -12,6 +12,7 @@ use std::{
 };
 
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
+const EXPECTED_TOOL_COUNT: usize = 30;
 
 #[test]
 #[cfg(feature = "browser-agent")]
@@ -174,7 +175,10 @@ fn stdio_discovery_does_not_open_a_lifecycle_or_expose_capabilities() {
     assert_eq!(initialized["result"]["protocolVersion"], "2025-11-25");
     sidecar.notify(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
     let tools = sidecar.request(json!({"jsonrpc": "2.0", "id": 21, "method": "tools/list"}));
-    assert_eq!(tools["result"]["tools"].as_array().map(Vec::len), Some(29));
+    assert_eq!(
+        tools["result"]["tools"].as_array().map(Vec::len),
+        Some(EXPECTED_TOOL_COUNT)
+    );
     let discovery = sidecar.request(inline_request(23, "server/discover", "2025-11-25"));
     assert_eq!(discovery["error"]["code"], -32601, "{discovery}");
     assert!(discovery.get("result").is_none(), "{discovery}");
@@ -206,7 +210,10 @@ fn stdio_initialize_negotiates_supported_and_fallback_versions() {
         );
         sidecar.notify(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
         let tools = sidecar.request(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
-        assert_eq!(tools["result"]["tools"].as_array().map(Vec::len), Some(29));
+        assert_eq!(
+            tools["result"]["tools"].as_array().map(Vec::len),
+            Some(EXPECTED_TOOL_COUNT)
+        );
         if requested == "2026-07-28" {
             let renegotiated = sidecar.request(json!({
                 "jsonrpc": "2.0", "id": 3, "method": "initialize",
@@ -215,7 +222,10 @@ fn stdio_initialize_negotiates_supported_and_fallback_versions() {
             }));
             assert_eq!(renegotiated["result"]["protocolVersion"], expected);
             let tools = sidecar.request(json!({"jsonrpc": "2.0", "id": 4, "method": "tools/list"}));
-            assert_eq!(tools["result"]["tools"].as_array().map(Vec::len), Some(29));
+            assert_eq!(
+                tools["result"]["tools"].as_array().map(Vec::len),
+                Some(EXPECTED_TOOL_COUNT)
+            );
             assert!(
                 tools["result"].get("resultType").is_none(),
                 "fallback retained a newer response shape: {tools}"
@@ -249,7 +259,7 @@ fn stdio_boundary_is_json_only_scoped_and_paginated() {
         "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}
     }));
     let tool_definitions = tools["result"]["tools"].as_array().expect("tools");
-    assert_eq!(tool_definitions.len(), 29);
+    assert_eq!(tool_definitions.len(), EXPECTED_TOOL_COUNT);
     assert!(tool_definitions.iter().any(|tool| {
         tool["name"] == "invocation_list"
             && tool["inputSchema"]["additionalProperties"] == false
@@ -763,6 +773,348 @@ fn invocation_stdio_preserves_validated_command_and_scoped_failure_accounting() 
         empty["result"]["structuredContent"]["data"]["data"]["invocations"],
         json!([])
     );
+    sidecar.close();
+}
+
+#[test]
+fn saved_local_check_receipts_are_discoverable_by_exact_source_only_in_repository_scope() {
+    let fixture = McpFixture::new();
+    let mut sidecar = fixture.spawn_initialized();
+    let empty = sidecar.call_tool(70, "verification_list_receipts", json!({}));
+    assert_eq!(
+        empty["result"]["structuredContent"]["data"]["data"]["receipts"],
+        json!([])
+    );
+    let repo_path = &fixture.repo_path;
+    let foreign_repo = format!("{repo_path}-other");
+    let mut run_ids = Vec::new();
+    let private_task = "private-fixture-task-must-not-appear-in-discovery";
+    let stored =
+        serde_json::from_str::<Value>(include_str!("fixtures/surface-parity/local-check-v1.json"))
+            .unwrap();
+    let base = stored["canonical_receipt"]["source"]["base_sha"]
+        .as_str()
+        .unwrap();
+    let head = stored["canonical_receipt"]["source"]["head_sha"]
+        .as_str()
+        .unwrap();
+    let another_base = "c".repeat(40);
+    let another_head = "d".repeat(40);
+    for (index, (stored_repo, base, head)) in [
+        (repo_path, base, head),
+        (repo_path, another_base.as_str(), head),
+        (repo_path, base, another_head.as_str()),
+        (&foreign_repo, base, head),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let run_id = format!(
+            "local-check-{}",
+            uuid::Uuid::from_u128(0xb5e0_0000_0000_4000_8000_0000_0000_0000 + index as u128)
+        );
+        let ran_at = format!("2026-01-01T00:00:0{index}Z");
+        let mut receipt = stored["canonical_receipt"].clone();
+        receipt["run_id"] = json!(run_id);
+        receipt["repo_path"] = json!(stored_repo);
+        receipt["task"] = json!(private_task);
+        receipt["source"]["base_sha"] = json!(base);
+        receipt["source"]["head_sha"] = json!(head);
+        receipt["ran_at"] = json!(ran_at);
+        fixture.connection.execute(
+            "INSERT INTO local_check_runs (
+                run_id, schema_version, repo_path, base_sha, head_sha, verdict, task, receipt_json, ran_at
+             ) VALUES (?1, 'codevetter.local-check/v1', ?2, ?3, ?4, 'no_confidence', ?5, ?6, ?7)",
+            params![run_id, stored_repo, receipt["source"]["base_sha"].as_str(), receipt["source"]["head_sha"].as_str(),
+                private_task, receipt.to_string(), ran_at],
+        ).unwrap();
+        run_ids.push(run_id);
+    }
+    let list = sidecar.call_tool(71, "verification_list_receipts", json!({ "limit": 1 }));
+    let projection = &list["result"]["structuredContent"]["data"]["data"];
+    assert_eq!(
+        projection["schema_version"],
+        "codevetter.verification-receipt-list/v1"
+    );
+    assert_eq!(projection["receipts"].as_array().unwrap().len(), 1);
+    assert_eq!(projection["receipts"][0]["run_id"], run_ids[2]);
+    assert_eq!(projection["receipts"][0]["verdict"], "no_confidence");
+    assert!(!list.to_string().contains(private_task));
+    assert!(!list.to_string().contains(repo_path));
+    let all = sidecar.call_tool(72, "verification_list_receipts", json!({}));
+    assert_eq!(
+        all["result"]["structuredContent"]["data"]["data"]["receipts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert!(!all.to_string().contains(&run_ids[3]));
+
+    for (id, args, expected) in [
+        (73, json!({"head_sha":head}), vec![&run_ids[1], &run_ids[0]]),
+        (74, json!({"base_sha":base}), vec![&run_ids[2], &run_ids[0]]),
+        (
+            75,
+            json!({"base_sha":base.to_ascii_uppercase(), "head_sha":head, "limit":1}),
+            vec![&run_ids[0]],
+        ),
+        (
+            76,
+            json!({"base_sha":another_base, "head_sha":another_head}),
+            vec![],
+        ),
+        (77, json!({"head_sha":"a".repeat(64)}), vec![]),
+    ] {
+        let response = sidecar.call_tool(id, "verification_list_receipts", args);
+        let receipts = response["result"]["structuredContent"]["data"]["data"]["receipts"]
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            receipts
+                .iter()
+                .map(|row| row["run_id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert!(!response.to_string().contains(&run_ids[3]));
+    }
+    let retrieved = sidecar.call_tool(78, "verification_get_receipt", json!({"run_id":run_ids[0]}));
+    assert_eq!(
+        retrieved["result"]["structuredContent"]["data"]["data"]["receipt"]["run_id"],
+        run_ids[0]
+    );
+    for (id, args) in [
+        (79, json!({"repo_path":foreign_repo})),
+        (80, json!({"head_sha":"main"})),
+        (81, json!({"base_sha":null})),
+        (82, json!({"base_sha":"a".repeat(39)})),
+        (83, json!({"base_sha":"g".repeat(40)})),
+    ] {
+        let invalid = sidecar.call_tool(id, "verification_list_receipts", args);
+        assert_eq!(invalid["error"]["code"], -32602);
+    }
+    sidecar.close();
+}
+
+#[test]
+fn saved_trex_previews_are_bounded_and_stay_in_repository_scope() {
+    let fixture = McpFixture::new();
+    let repo_path = &fixture.repo_path;
+    let head = &fixture.head;
+    let private_value = "fixture-private-preview-evidence";
+    let foreign_repo = format!("{repo_path}-another");
+    let mut saved_ids = Vec::new();
+    let mut sidecar = fixture.spawn_initialized();
+    let empty = sidecar.call_tool(
+        21,
+        "qa_workspace_inspect",
+        json!({"include_recent_previews": true}),
+    );
+    assert_eq!(
+        empty["result"]["structuredContent"]["data"]["data"]["recent_previews"],
+        json!([])
+    );
+
+    for index in 0..15 {
+        let run_id = format!(
+            "trex-preview-{}",
+            uuid::Uuid::from_u128(0x17bc_912e_16d7_40f8_a48b_0000_0000_0000 + index)
+        );
+        let stored_repo = if index == 12 {
+            &foreign_repo
+        } else {
+            repo_path
+        };
+        // This saved row has a payload copied from another scope.
+        let receipt_repo = if index == 11 {
+            &foreign_repo
+        } else {
+            stored_repo
+        };
+        let receipt_json = json!({
+            "schema_version": 1,
+            "run_id": run_id,
+            "repo_path": receipt_repo,
+            "source": {"input": private_value},
+            "preview": {"final_url": format!("https://private.invalid/{private_value}")},
+            "routes": [{"route": private_value}, {"route": "/public"}],
+            "journeys": [
+                {"pass": true, "screenshot_path": private_value},
+                {"pass": false, "trace": {"console_errors": [private_value]}},
+            ],
+            "limitations": [private_value],
+            "summary": private_value
+        });
+        let ran_at = match index {
+            0 => "2026-01-01T12:00:00+12:00".to_string(),
+            3 => "2026-01-01T00:00:12-01:00".to_string(),
+            _ => format!("2026-01-01T00:00:{index:02}Z"),
+        };
+        let duration = if index == 13 { -1 } else { 234 };
+        let verdict = if index == 14 { private_value } else { "failed" };
+        fixture
+            .connection
+            .execute(
+                "INSERT INTO trex_preview_runs (
+                    id, repo_path, source_kind, source_input, base_sha, head_sha,
+                    preview_url, preview_identity, verdict, summary, receipt_json,
+                    duration_ms, ran_at
+                ) VALUES (?1, ?2, 'range', ?3, ?4, ?4, ?3, 'verified', ?6,
+                          ?3, ?5, ?7, ?8)",
+                params![
+                    run_id,
+                    stored_repo,
+                    private_value,
+                    head,
+                    receipt_json.to_string(),
+                    verdict,
+                    duration,
+                    ran_at,
+                ],
+            )
+            .unwrap();
+        saved_ids.push(run_id);
+    }
+
+    let tools = sidecar.request(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+    let qa_tool = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "qa_workspace_inspect")
+        .unwrap();
+    assert_eq!(
+        qa_tool["inputSchema"]["properties"]["include_recent_previews"]["type"],
+        "boolean"
+    );
+
+    let legacy_qa = sidecar.call_tool(3, "qa_workspace_inspect", json!({}));
+    let legacy_data = &legacy_qa["result"]["structuredContent"]["data"]["data"];
+    assert!(legacy_data.is_object(), "{legacy_qa}");
+    assert!(legacy_data.get("recent_previews").is_none());
+    let disabled = sidecar.call_tool(
+        22,
+        "qa_workspace_inspect",
+        json!({"include_recent_previews": false}),
+    );
+    assert_eq!(
+        &disabled["result"]["structuredContent"]["data"]["data"],
+        legacy_data
+    );
+
+    let wrong_type = sidecar.call_tool(
+        4,
+        "qa_workspace_inspect",
+        json!({"include_recent_previews": "true"}),
+    );
+    assert_eq!(wrong_type["error"]["code"], -32602, "{wrong_type}");
+
+    let list = sidecar.call_tool(
+        5,
+        "qa_workspace_inspect",
+        json!({"include_recent_previews": true}),
+    );
+    let listed = list["result"]["structuredContent"]["data"]["data"]["recent_previews"]
+        .as_array()
+        .expect("recent preview list");
+    assert_eq!(listed.len(), 10);
+    assert_eq!(listed[0]["run_id"], saved_ids[3]);
+    assert_eq!(listed[1]["run_id"], saved_ids[11]);
+    assert_eq!(listed[9]["run_id"], saved_ids[2]);
+    assert!(!list.to_string().contains(private_value));
+    assert!(!list.to_string().contains(&foreign_repo));
+
+    let result = sidecar.call_tool(
+        6,
+        "verification_get_receipt",
+        json!({"run_id": saved_ids[1]}),
+    );
+    let receipt = &result["result"]["structuredContent"]["data"]["data"];
+    assert_eq!(
+        receipt["schema_version"],
+        "codevetter.trex-preview-receipt-projection/v1"
+    );
+    assert_eq!(receipt["receipt"]["run_id"], saved_ids[1]);
+    assert_eq!(receipt["receipt"]["verdict"], "failed");
+    assert_eq!(receipt["receipt"]["preview_identity"], "verified");
+    assert_eq!(receipt["receipt"]["head_sha"], fixture.head);
+    assert_eq!(receipt["receipt"]["duration_ms"], 234);
+    assert_eq!(receipt["receipt"]["ran_at"], "2026-01-01T00:00:01+00:00");
+    assert_eq!(
+        receipt["evidence"],
+        json!({
+            "route_count": 2, "journey_count": 2, "passed_journey_count": 1, "limitation_count": 1,
+        })
+    );
+    assert!(!result.to_string().contains(private_value));
+    assert!(!result.to_string().contains(repo_path));
+
+    fixture
+        .connection
+        .execute(
+            "UPDATE trex_preview_runs
+             SET receipt_json=json_set(receipt_json, '$.schema_version', 2) WHERE id=?1",
+            [&saved_ids[2]],
+        )
+        .unwrap();
+    let large_id = &saved_ids[4];
+    let receipt_json: String = fixture
+        .connection
+        .query_row(
+            "SELECT receipt_json FROM trex_preview_runs WHERE id=?1",
+            [large_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let mut large_receipt: Value = serde_json::from_str(&receipt_json).unwrap();
+    large_receipt["summary"] = json!("");
+    let fixed_bytes = large_receipt.to_string().len();
+    let max_bytes = 8 * 1024 * 1024;
+    for bytes in [max_bytes, max_bytes + 1] {
+        let padding = bytes - fixed_bytes;
+        // The payload stays valid JSON, and the byte and character counts differ.
+        large_receipt["summary"] = json!("é".repeat(padding / 2) + &"x".repeat(padding % 2));
+        let payload = large_receipt.to_string();
+        assert_eq!(payload.len(), bytes);
+        fixture
+            .connection
+            .execute(
+                "UPDATE trex_preview_runs SET receipt_json=?1 WHERE id=?2",
+                params![payload, large_id],
+            )
+            .unwrap();
+        if bytes == max_bytes {
+            let at_limit =
+                sidecar.call_tool(23, "verification_get_receipt", json!({"run_id": large_id}));
+            assert_eq!(
+                at_limit["result"]["structuredContent"]["data"]["data"]["receipt"]["run_id"],
+                *large_id
+            );
+        }
+    }
+
+    for (index, run_id) in [
+        saved_ids[2].as_str(),
+        saved_ids[4].as_str(),
+        saved_ids[11].as_str(),
+        saved_ids[12].as_str(),
+        "trex-preview-invalid",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let denied = sidecar.call_tool(
+            7 + index as i64,
+            "verification_get_receipt",
+            json!({"run_id": run_id}),
+        );
+        assert_eq!(denied["result"]["isError"], true, "{denied}");
+        assert_eq!(
+            denied["result"]["structuredContent"]["error"]["message"],
+            "T-Rex preview receipt is unavailable for this repository"
+        );
+    }
     sidecar.close();
 }
 

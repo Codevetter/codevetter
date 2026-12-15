@@ -138,9 +138,11 @@ for (const adapterCase of [
     assert.ok(capsule.relevant_changes.length > 0, JSON.stringify(capsule));
     assert.equal(capsule.relevant_changes[0].file, 'apps/web/source.js');
     if (adapterCase.adapter === 'vitest') {
-      assert.deepEqual(execution.command.arguments.slice(-2), [
+      assert.ok(execution.command.arguments.includes('--root=apps/web'));
+      assert.deepEqual(execution.command.arguments.slice(-3), [
         '--testNamePattern',
         '(?:^| )nested failure$',
+        '--outputFile=<owned-temp>',
       ]);
     }
   });
@@ -168,6 +170,61 @@ test('Vitest function coverage uses an owned report directory without making it 
     false
   );
   assert.equal(execution.environmentValues.includes(coverageDirectory), false);
+});
+
+test('Vitest JSON capture reads a runner report outside the repository', async (context) => {
+  const root = await gitFixture(context, {
+    'package.json': JSON.stringify({ devDependencies: { vitest: '5.0.0' } }),
+    'node_modules/vitest/vitest.mjs': `
+      import { writeFile } from 'node:fs/promises';
+      import { isAbsolute, relative } from 'node:path';
+      const path = process.argv.find((arg) => arg.startsWith('--outputFile='))?.slice(13);
+      if (!path || !isAbsolute(path) || !relative(process.cwd(), path).startsWith('../')) {
+        throw new Error('missing external report path');
+      }
+      await writeFile(path, JSON.stringify({
+        numTotalTests: 1, numPendingTests: 0, numTodoTests: 0,
+        numFailedTests: 0, numPassedTests: 1,
+      }));
+      console.log('JSON report written');
+    `,
+    'source.test.js': 'export {};\n',
+  });
+  const execution = await runClosedAdapter({
+    repositoryRoot: root,
+    adapter: 'vitest',
+    target: 'source.test.js',
+    timeoutMs: 5_000,
+  });
+  assert.equal(execution.exitCode, 0);
+  assert.deepEqual(parseVitestSelection(execution.stdout), {
+    total_tests: 1,
+    executed_tests: 1,
+    failed_tests: 0,
+  });
+  assert.ok(execution.command.arguments.includes('--outputFile=<owned-temp>'));
+});
+
+test('an empty Vitest report preserves process failure output', async (context) => {
+  const root = await gitFixture(context, {
+    'package.json': JSON.stringify({ devDependencies: { vitest: '5.0.0' } }),
+    'node_modules/vitest/vitest.mjs': `
+      import { writeFile } from 'node:fs/promises';
+      const path = process.argv.find((arg) => arg.startsWith('--outputFile=')).slice(13);
+      await writeFile(path, '');
+      console.log('runner failed while creating the report');
+      process.exitCode = 1;
+    `,
+    'source.test.js': 'export {};\n',
+  });
+  const execution = await runClosedAdapter({
+    repositoryRoot: root,
+    adapter: 'vitest',
+    target: 'source.test.js',
+    timeoutMs: 5_000,
+  });
+  assert.equal(execution.exitCode, 1);
+  assert.match(execution.stdout, /runner failed while creating the report/);
 });
 
 test('Vitest profiling flags reach the test worker through Node execArgv', async (context) => {

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "reviewedBase": "9787abfb855dc452e7932d962daaa4089d67b7f9",
+  "reviewedHead": "3947174876c802e73e8a31a84bed5180c0190302",
+  "scope": "Repeat the pinned Reader executable Vitest qualification for the updated runner. Preserve earlier recorded implementations and observations.",
+  "artifacts": [
+    {
+      "path": "evidence/performance/vitest-consumer-source-snapshot-2026-11-30.json",
+      "sha256": "2f5269ec4f141bddfc823bb62a4961a46e98e450b12bd83f3b1f56d1f299ab39"
+    }
+  ]
+}

@@ -176,7 +176,7 @@ pub async fn execute_trex_preview(
     let preview_url = parse_preview_url(&input.preview_url)?;
     let source = match input.change_kind {
         TrexChangeKind::PullRequest => {
-            resolve_pull_request(&input.repo_path, input.change.trim()).await?
+            resolve_pull_request(&input.repo_path, input.change.trim(), true).await?
         }
         TrexChangeKind::Range => resolve_range(&input.repo_path, input.change.trim()).await?,
     };
@@ -570,7 +570,11 @@ fn parse_preview_url(value: &str) -> Result<String, String> {
     Ok(url.to_string().trim_end_matches('/').to_string())
 }
 
-async fn resolve_pull_request(repo_path: &str, value: &str) -> Result<TrexSourceReceipt, String> {
+async fn resolve_pull_request(
+    repo_path: &str,
+    value: &str,
+    include_diff: bool,
+) -> Result<TrexSourceReceipt, String> {
     let parsed = parse_pull_request_url(value)?;
     let remote = run_bounded_command("git", &["remote", "get-url", "origin"], repo_path).await?;
     if !remote.status_success {
@@ -603,6 +607,17 @@ async fn resolve_pull_request(repo_path: &str, value: &str) -> Result<TrexSource
         .map_err(|_| "GitHub returned an invalid pull request response.".to_string())?;
     let base_sha = require_sha(&pull.base.sha)?;
     let head_sha = require_sha(&pull.head.sha)?;
+    if !include_diff {
+        return Ok(TrexSourceReceipt {
+            kind: TrexChangeKind::PullRequest,
+            input: parsed.canonical_url,
+            base_sha,
+            head_sha,
+            commits: Vec::new(),
+            changed_paths: Vec::new(),
+        });
+    }
+
     if pull.commits > MAX_COMMITS {
         return Err(format!(
             "The pull request exceeds the {MAX_COMMITS}-commit verification bound."
@@ -676,7 +691,18 @@ pub async fn resolve_scope_change(
     value: &str,
 ) -> Result<TrexSourceReceipt, String> {
     if value.starts_with("https://") {
-        resolve_pull_request(repo_path, value).await
+        resolve_pull_request(repo_path, value, true).await
+    } else {
+        resolve_range(repo_path, value).await
+    }
+}
+
+pub(super) async fn resolve_ci_change(
+    repo_path: &str,
+    value: &str,
+) -> Result<TrexSourceReceipt, String> {
+    if value.starts_with("https://") {
+        resolve_pull_request(repo_path, value, false).await
     } else {
         resolve_range(repo_path, value).await
     }
@@ -1085,12 +1111,29 @@ fn verdict_label(verdict: TrexPreviewVerdict) -> &'static str {
     }
 }
 
-struct BoundedCommandOutput {
-    status_success: bool,
-    stdout: String,
+pub(super) struct BoundedCommandOutput {
+    pub status_success: bool,
+    pub stdout: String,
 }
 
-async fn run_bounded_command(
+// Finder starts desktop applications with a smaller PATH than a login shell.
+pub(super) fn runtime_executable(program: &str) -> std::path::PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        let inherited = std::env::var_os("PATH").unwrap_or_default();
+        if let Some(executable) = std::env::split_paths(&inherited)
+            .filter(|path| path.is_absolute())
+            .chain(["/opt/homebrew/bin".into(), "/usr/local/bin".into()])
+            .map(|path| path.join(program))
+            .find(|path| path.is_file())
+        {
+            return executable;
+        }
+    }
+    program.into()
+}
+
+pub(super) async fn run_bounded_command(
     program: &str,
     args: &[&str],
     cwd: &str,
@@ -1100,7 +1143,7 @@ async fn run_bounded_command(
             std::path::Path::new(cwd),
         ))
     } else {
-        Command::new(program)
+        Command::new(runtime_executable(program))
     };
     let child = command
         .args(args)
@@ -1110,7 +1153,7 @@ async fn run_bounded_command(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|_| format!("T-Rex could not start `{program}`."))?;
+        .map_err(|_| format!("Could not start `{program}`."))?;
     let output = tokio::time::timeout(COMMAND_TIMEOUT, child.wait_with_output())
         .await
         .map_err(|_| {
@@ -1119,7 +1162,7 @@ async fn run_bounded_command(
                 COMMAND_TIMEOUT.as_secs()
             )
         })?
-        .map_err(|_| format!("T-Rex could not read `{program}` output."))?;
+        .map_err(|_| format!("Could not read `{program}` output."))?;
     validate_command_output_sizes(program, output.stdout.len(), output.stderr.len())?;
     Ok(BoundedCommandOutput {
         status_success: output.status.success(),
@@ -1143,6 +1186,7 @@ fn validate_command_output_sizes(
 
 fn safe_github_component(value: &str) -> bool {
     !value.is_empty()
+        && !matches!(value, "." | "..")
         && value.len() <= 100
         && value
             .chars()
@@ -1163,7 +1207,7 @@ fn safe_revision(value: &str) -> bool {
         })
 }
 
-fn require_sha(value: &str) -> Result<String, String> {
+pub(super) fn require_sha(value: &str) -> Result<String, String> {
     let normalized = value.trim().to_ascii_lowercase();
     if is_sha(&normalized) {
         Ok(normalized)
@@ -1207,14 +1251,24 @@ fn strip_extension(value: &str) -> &str {
         .unwrap_or(value)
 }
 
-fn parse_owner_repo(value: &str) -> Option<(String, String)> {
-    let stripped = value.trim().trim_end_matches('/').trim_end_matches(".git");
-    let tail = if let Some(rest) = stripped.strip_prefix("git@github.com:") {
+pub(super) fn parse_owner_repo(value: &str) -> Option<(String, String)> {
+    let value = value.trim().trim_end_matches('/');
+    let url;
+    let tail = if let Some(rest) = value.strip_prefix("git@github.com:") {
         rest
     } else {
-        let index = stripped.find("github.com/")?;
-        &stripped[index + "github.com/".len()..]
+        url = reqwest::Url::parse(value).ok()?;
+        if url.host_str() != Some("github.com")
+            || !matches!(url.scheme(), "https" | "ssh")
+            || url.port().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return None;
+        }
+        url.path().strip_prefix('/')?
     };
+    let tail = tail.trim_end_matches(".git");
     let mut parts = tail.split('/');
     let owner = parts.next()?.to_string();
     let repo = parts.next()?.to_string();

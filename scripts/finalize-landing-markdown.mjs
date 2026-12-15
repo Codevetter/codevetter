@@ -156,6 +156,24 @@ function markdownTitle(source, route, url) {
   return title;
 }
 
+// Every canonical page promises representation negotiation on the same URL.
+// Fail the build when a new published section lacks a matching Worker route.
+function verifyNegotiatedRoutes(publicPages) {
+  const config = resolve(repo, 'apps/landing-page-astro/wrangler.worker.jsonc');
+  const patterns = JSON.parse(readFileSync(config, 'utf8')).assets.run_worker_first;
+  const routes = patterns.map((pattern) => {
+    if (!pattern.startsWith('/') || pattern.includes('**') || pattern.split('*').length > 2)
+      throw new Error(`Unsupported Worker route pattern: ${pattern}`);
+    const [prefix, suffix] = pattern.split('*');
+    return (path) =>
+      suffix === undefined ? path === prefix : path.startsWith(prefix) && path.endsWith(suffix);
+  });
+  for (const { url } of publicPages) {
+    if (!routes.some((matches) => matches(url.pathname)))
+      throw new Error(`Missing negotiated Worker route: ${url.pathname}`);
+  }
+}
+
 export async function finalizeLandingMarkdown(
   dist = resolve(repo, 'apps/landing-page-astro/dist')
 ) {
@@ -166,6 +184,7 @@ export async function finalizeLandingMarkdown(
   const registry = new Map();
   const pages = {};
   const publicPages = collectPublicPages(dist);
+  verifyNegotiatedRoutes(publicPages);
   const sourceRoutes = collectSourceRoutes(dist, publicPages);
   for (const { file, html, metadata, url } of publicPages) {
     const key = routeKey(url.pathname);

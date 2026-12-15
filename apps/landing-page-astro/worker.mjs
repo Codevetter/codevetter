@@ -8,6 +8,8 @@ import {
   markdownResponse,
 } from './src/lib/agent-surfaces/http.mjs';
 
+import { discoveryLinkHeader } from './src/lib/agent-surfaces/handler.mjs';
+
 const handleMarkdown = createStaticAssetHandler({ preserveMarkdownPaths: ['/pricing.md'] });
 /**
  * Serves the static landing from Worker assets on codevetter.com routes.
@@ -272,6 +274,8 @@ async function handleAgentFriendly404(response, request, pathname, env) {
     new Request(notFoundUrl, { method: request.method === 'HEAD' ? 'HEAD' : 'GET' })
   );
   const pageHeaders = new Headers(notFoundPage.headers);
+  if (pageHeaders.get('link') === discoveryLinkHeader('https://codevetter.com'))
+    pageHeaders.delete('link');
   pageHeaders.set('vary', 'Accept, Accept-Encoding');
   pageHeaders.set('x-edge-cache', 'WORKER-ASSETS');
   if (
@@ -374,6 +378,9 @@ export default {
     const notFoundResponse = await handleAgentFriendly404(response, request, pathname, env);
     if (notFoundResponse) return notFoundResponse;
 
-    return advertiseMarkdown(applyResponseHeaders(response, pathname), 'https://codevetter.com');
+    const served = applyResponseHeaders(response, pathname);
+    // Static assets already include discovery and Vary in the published _headers.
+    if (served.headers.get('link') === discoveryLinkHeader('https://codevetter.com')) return served;
+    return advertiseMarkdown(served, 'https://codevetter.com');
   },
 };

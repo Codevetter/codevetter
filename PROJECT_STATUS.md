@@ -37,6 +37,26 @@ opt-in, authenticated provider comparisons remain claim-closed, and no hosted
 profiling or production-load system should be added until external pull and a
 separately approved safety design justify renewed investment.
 
+## Daily workflow priorities
+
+1. **Make evidence visible.** Use the local invocation ledger for daily Codex
+   work and keep attempts, failures, source identity, time, and usefulness
+   available across repositories. Count verified Node and Vitest checks
+   separately from activity and QA. Keep normal CI as the merge and deploy gate.
+2. **Prove the changed behavior.** Start with the smallest existing acceptance
+   check that can catch the defect. When the suite leaves a gap, use task intent,
+   changed callers, or release history to choose one independent check. For a
+   regression, reproduce it on the base and pass on the candidate. Keep durable
+   checks in the repository and CI.
+3. **Use review and performance selectively.** Review consequential changes
+   with an explicitly selected, authorized executor. Measure performance when
+   a change can move a real workload or budget. Record useful catches, missed
+   defects, false alarms, and elapsed time. Use paired runs for speed claims.
+4. **Earn further investment.** Compare plain Codex and the same Codex with
+   CodeVetter on real multi-file changes before expanding defaults. Track hidden
+   acceptance outcomes and overhead. Evaluate graph and history by whether
+   their context changes which defects are reproduced or how soon.
+
 ## Current shipped state
 
 - **v1.16.2 is the current published desktop release.** The protected release

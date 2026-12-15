@@ -68,7 +68,8 @@ limits, stable links, and structured data.
 |---|---|
 | `prepare_review` | Compose a bounded `codevetter.review-packet/v1` for one exact change from existing graph, history, prior-review, and verification-candidate evidence. It does not run a reviewer or execute a check. |
 | `resolve_evidence_scope` | Resolve a bounded flow, exact change, or codebase portfolio into canonical testing or performance candidates. It never executes the candidates and therefore returns planning evidence, not runtime proof. |
-| `verification_get_receipt` | Read one persisted canonical local-check receipt by bounded run ID inside the authorized repository scope. It cannot start, cancel, or mutate verification. |
+| `qa_workspace_inspect` | Read saved QA setup. Set `include_recent_previews` to list up to ten saved T-Rex preview runs for the authorized repository. |
+| `verification_get_receipt` | Read one saved local-check or T-Rex preview receipt by exact run ID inside the authorized repository scope. |
 | `graph_query` | Search the structural graph or return a compact overview. |
 | `graph_get_node` | Explain one stable node and its source-backed relationships. |
 | `graph_get_neighbors` | Read bounded incoming, outgoing, or bidirectional neighbors. |
@@ -131,6 +132,13 @@ redaction and response-size policy.
   "run_id": "local-check-01234567-89ab-cdef-0123-456789abcdef"
 }
 ```
+
+For a saved T-Rex preview, get the exact `trex-preview-<uuid>` run ID from
+`qa_workspace_inspect` with `include_recent_previews: true`. The separate
+`codevetter.trex-preview-receipt-projection/v1` response includes source
+revisions, preview identity status, verdict, timing, and counts of routes,
+journeys, passed journeys, and limitations. URLs, local paths, screenshots,
+console output, and free-text evidence stay in the app.
 
 The tool never executes verification. Agents that need execution must use the
 separate local CLI consent boundary; enabling MCP does not grant that authority.
