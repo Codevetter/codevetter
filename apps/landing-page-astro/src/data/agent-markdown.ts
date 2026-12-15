@@ -1,6 +1,7 @@
 import benchmark from '@/../public/benchmark/codevetter-benchmark-v1.json';
 import results from '@/data/benchmark-results.json';
 import examples from '@/data/xray-examples.json';
+import { railsGuide } from '@/data/rails-guide';
 import unpackReports from '@/data/unpack-reports.json';
 import unpackPairs from '@/data/unpack-pairs.json';
 import docsIndexSource from '../../../../docs/index.md?raw';
@@ -353,8 +354,16 @@ function unpackClaimMarkdown(report: UnpackReport, claim: UnpackClaim): string {
   return `- ${claim.claim}${claim.kind === 'inference' ? ' (inferred)' : ''}${sources ? ` — ${sources}` : ''}`;
 }
 
-const unpackBody = (report: UnpackReport) => {
+const unpackBody = (report: UnpackReport, guide: ReturnType<typeof railsGuide>) => {
   const lines = [
+    ...(guide
+      ? [
+          guide.steps
+            .map((step) => `[${step.label}](${SITE_URL}${step.href})${step.detail}`)
+            .join(' '),
+          '',
+        ]
+      : []),
     `This is a deterministic Repo Unpack scan of ${report.repo} — a structural map, not a review, security audit, or maintainer-endorsed description.`,
     '',
     `- Scanned commit: ${report.commit.sha} (${report.commit.date})`,
@@ -461,10 +470,11 @@ const SECTION_MD_TITLES: Record<string, string> = {
 };
 
 for (const report of unpackReports) {
+  const guide = railsGuide(report);
   staticPages[`unpack/${report.slug}`] = page(
-    `${report.repo} — codebase unpack`,
+    guide?.title ?? `${report.repo} — codebase unpack`,
     `/unpack/${report.slug}`,
-    unpackBody(report)
+    unpackBody(report, guide)
   );
   if (!report.sections) continue;
   for (const [key, title] of Object.entries(SECTION_MD_TITLES)) {
