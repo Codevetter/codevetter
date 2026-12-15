@@ -1,6 +1,9 @@
+import { firstCheck } from './first-check';
+import { reviewMarkdown } from './review-challenge';
 import benchmark from '@/../public/benchmark/codevetter-benchmark-v1.json';
 import results from '@/data/benchmark-results.json';
 import examples from '@/data/xray-examples.json';
+import { railsGuide } from '@/data/rails-guide';
 import unpackReports from '@/data/unpack-reports.json';
 import unpackPairs from '@/data/unpack-pairs.json';
 import docsIndexSource from '../../../../docs/index.md?raw';
@@ -84,7 +87,21 @@ The current public release does not contain Intel macOS, Windows, Linux, or
 Homebrew installers. The repository remains available for source inspection
 and local builds.
 
-[Open the latest release](${currentReleaseUrl}).`
+[Open the latest release](${currentReleaseUrl}).
+
+## [Run your first local check](${SITE_URL}/download#first-check)
+
+Drag CodeVetter.app into Applications. ${firstCheck.setup}
+
+[Inspect first-check.mjs](${firstCheck.source}), choose Download raw file on GitHub, and save it as first-check.mjs in Downloads. Run the following command in Terminal.
+
+\`\`\`sh
+${firstCheck.command}
+\`\`\`
+
+This adds the bundled CLI to PATH only for this command. ${firstCheck.results}
+
+[Read the receipts](${firstCheck.receipts}). Optional AI review requires a supported agent CLI and provider access. Your provider may charge for reviews.`
   ),
   faq: page(
     'CodeVetter FAQ',
@@ -110,7 +127,7 @@ Findings can retain source anchors, command or test evidence, verification state
 Yes. The public synthetic benchmark contains ${benchmark.case_count} hand-labeled cases and ${benchmark.expected_findings_total} expected findings. Its cases, labels, reviewer outputs, and scorer are published so the result can be reproduced.`
   ),
   benchmark: page(
-    'AI code review benchmark for agent-written code',
+    'AI code review benchmark and five pull request exercises',
     '/benchmark',
     `CodeVetter publishes a reproducible recognition benchmark for AI code review and security analysis. Its 27 synthetic cases are designed for transparent issue-type coverage and precise false-positive accounting, not as proof of performance on a large production pull request.
 
@@ -138,9 +155,11 @@ CodeVetter v1 optimizes for reproducibility: every case and expected finding is 
 - CodeVetter: ${benchmarkResults.totalCaught}/${benchmarkResults.totalExpected} findings caught (${(benchmarkResults.catchRate * 100).toFixed(1)}% catch rate), precision ${benchmarkResults.precision.toFixed(3)}, F1 ${benchmarkResults.f1.toFixed(3)}
 - Raw Claude baseline: ${baselineResults.totalCaught}/${baselineResults.totalExpected} findings caught (${(baselineResults.catchRate * 100).toFixed(1)}% catch rate), precision ${baselineResults.precision.toFixed(3)}, F1 ${baselineResults.f1.toFixed(3)}
 
-Use this result as an inspectable check of known-issue recognition. Use the separate real-agent-PR evaluation work for repository-scale claims.
+To reproduce these scores, run \`node scripts/run-public-benchmark.mjs --reviewer=codevetter\` in the [CodeVetter repository](https://github.com/Codevetter/codevetter). This scores saved reviewer output against the synthetic labels.
 
-[Download the benchmark dataset](${SITE_URL}/benchmark/codevetter-benchmark-v1.json).`
+[Download the benchmark dataset](${SITE_URL}/benchmark/codevetter-benchmark-v1.json).
+
+${reviewMarkdown(SITE_URL + '/benchmark')}`
   ),
   optimize: page(
     'Optimize local application flows with runtime evidence',
@@ -308,6 +327,8 @@ This is independent appreciation, not endorsement, partnership, code reuse, or f
 }
 
 for (const content of Object.values(verificationContent)) {
+  // Preserve the benchmark generated from the actual scorecard and review exercises above.
+  if (content.path === '/benchmark') continue;
   staticPages[content.path.replace(/^\//, '')] = page(
     content.title,
     content.path,
@@ -353,8 +374,16 @@ function unpackClaimMarkdown(report: UnpackReport, claim: UnpackClaim): string {
   return `- ${claim.claim}${claim.kind === 'inference' ? ' (inferred)' : ''}${sources ? ` — ${sources}` : ''}`;
 }
 
-const unpackBody = (report: UnpackReport) => {
+const unpackBody = (report: UnpackReport, guide: ReturnType<typeof railsGuide>) => {
   const lines = [
+    ...(guide
+      ? [
+          guide.steps
+            .map((step) => `[${step.label}](${SITE_URL}${step.href})${step.detail}`)
+            .join(' '),
+          '',
+        ]
+      : []),
     `This is a deterministic Repo Unpack scan of ${report.repo} — a structural map, not a review, security audit, or maintainer-endorsed description.`,
     '',
     `- Scanned commit: ${report.commit.sha} (${report.commit.date})`,
@@ -461,10 +490,11 @@ const SECTION_MD_TITLES: Record<string, string> = {
 };
 
 for (const report of unpackReports) {
+  const guide = railsGuide(report);
   staticPages[`unpack/${report.slug}`] = page(
-    `${report.repo} — codebase unpack`,
+    guide?.title ?? `${report.repo} — codebase unpack`,
     `/unpack/${report.slug}`,
-    unpackBody(report)
+    unpackBody(report, guide)
   );
   if (!report.sections) continue;
   for (const [key, title] of Object.entries(SECTION_MD_TITLES)) {
@@ -480,6 +510,8 @@ for (const report of unpackReports) {
       '',
       `Scanned commit ${report.commit.sha} (${report.commit.date}). Generated by codevetter ${report.codevetterVersion} on ${report.collectedAt.slice(0, 10)}.`,
       ...unpackInspectionNotice(report),
+      '',
+      '[Try 5 review cases in your browser](https://codevetter.com/benchmark#review-challenge) · [Reproduce a failing test on your Mac](https://github.com/Codevetter/codevetter#run-your-first-local-check)',
       '',
       section.summary ?? '',
     ];

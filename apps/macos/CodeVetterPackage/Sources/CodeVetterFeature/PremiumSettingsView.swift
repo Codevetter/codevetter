@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct PremiumSettingsView: View {
   @Bindable var model: WorkbenchModel
+  var appHealth: CodeVetterAppHealth? = nil
   @State private var copiedMcpValue: String?
   @State private var confirmingAuditClear = false
   @State private var confirmingRetentionApply = false
@@ -158,8 +159,10 @@ struct PremiumSettingsView: View {
                           ? EvidenceStyle.amberForeground : Color.secondary)
                     Text(section.label.lowercased()).font(EvidenceStyle.labelFont(10))
                     Spacer()
-                    if !settings(in: section).isEmpty {
-                      Text("\(settings(in: section).count)")
+                    let nativeChoice = section == .general && appHealth != nil ? 1 : 0
+                    let count = settings(in: section).count + nativeChoice
+                    if count > 0 {
+                      Text("\(count)")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(.secondary)
                     }
@@ -279,11 +282,49 @@ struct PremiumSettingsView: View {
             .overlay { RoundedRectangle(cornerRadius: 14).stroke(EvidenceStyle.separator) }
           }
           projectionBoundary
+          if model.settingsSection == .general, let appHealth {
+            nativeUsagePanel(appHealth)
+          }
         }
         .padding(22)
         .frame(maxWidth: 820, alignment: .leading)
       }
     }
+  }
+
+  private func nativeUsagePanel(_ health: CodeVetterAppHealth) -> some View {
+    let label = "Share anonymous foreground sessions"
+    return HStack(alignment: .center, spacing: 20) {
+      VStack(alignment: .leading, spacing: 4) {
+        Text(label).font(.system(size: 11, weight: .semibold))
+        Text(
+          health.configured
+            ? "Send foreground session signals to App Health."
+            : "Usage sharing is unavailable in this build."
+        )
+        .font(.system(size: 10))
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+      }
+      Spacer(minLength: 28)
+      Toggle(
+        label,
+        isOn: Binding(
+          get: { health.sharingEnabled },
+          set: { _ = health.setSharingEnabled($0) }
+        )
+      )
+      .labelsHidden()
+      .toggleStyle(.switch)
+      .tint(EvidenceStyle.amber)
+      .disabled(!health.configured)
+      .accessibilityLabel(label)
+      .accessibilityIdentifier("settings-share-app-health-sessions")
+    }
+    .padding(.horizontal, 18)
+    .padding(.vertical, 14)
+    .background(EvidenceStyle.surface, in: RoundedRectangle(cornerRadius: 14))
+    .overlay { RoundedRectangle(cornerRadius: 14).stroke(EvidenceStyle.separator) }
   }
 
   private var sectionHeader: some View {

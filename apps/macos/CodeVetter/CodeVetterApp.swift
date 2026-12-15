@@ -33,21 +33,21 @@ final class CodeVetterAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
-    Task { await appHealth.applicationLaunched() }
+    appHealth.setForeground(NSApp.isActive)
     applyRequestedInitialState()
     showMainWindowIfNeeded()
   }
 
   func applicationDidBecomeActive(_ notification: Notification) {
-    Task { await appHealth.setActive(true) }
+    appHealth.setForeground(true)
   }
 
   func applicationDidResignActive(_ notification: Notification) {
-    Task { await appHealth.setActive(false) }
+    appHealth.setForeground(false)
   }
 
   func applicationWillTerminate(_ notification: Notification) {
-    Task { await appHealth.close() }
+    appHealth.close()
   }
 
   private func applyRequestedInitialState() {
@@ -88,7 +88,7 @@ final class CodeVetterAppDelegate: NSObject, NSApplicationDelegate {
     window.minSize = NSSize(width: 980, height: 640)
     window.center()
     window.contentViewController = makeWorkbenchHostingController(
-      model: model, contentSize: window.contentView!.bounds.size)
+      model: model, contentSize: window.contentView!.bounds.size, appHealth: appHealth)
     window.isReleasedWhenClosed = false
     window.tabbingMode = .preferred
 

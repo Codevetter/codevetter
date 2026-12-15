@@ -97,7 +97,7 @@ pub(crate) fn tool_definitions() -> Vec<Tool> {
         ),
         (
             "qa_workspace_inspect",
-            "Inspect secret-safe saved QA workflows, discovered Playwright specs, and optional post-fix rerun setup without executing browser or project code",
+            "Inspect secret-safe saved QA workflows, discovered Playwright specs, optional post-fix rerun setup, and recent T-Rex preview runs without executing browser or project code",
             &[],
         ),
         (
@@ -106,8 +106,18 @@ pub(crate) fn tool_definitions() -> Vec<Tool> {
             &[],
         ),
         (
+            "verification_list_receipts",
+            "Find saved local-check receipt IDs and verdicts in the authorized repository, optionally filtered by exact base and head commit IDs; use verification_get_receipt to read one",
+            &[],
+        ),
+        (
+            "verification_list_runs",
+            "List recent verification runs for this authorized repository, with only their kind, recorded time, and bounded outcome. Does not expose identifiers or receipts and does not execute checks.",
+            &[],
+        ),
+        (
             "verification_get_receipt",
-            "Read one canonical persisted local-check receipt in this authorized repository scope without executing verification",
+            "Read one saved local-check or T-Rex preview receipt in this authorized repository scope without executing verification",
             &["run_id"],
         ),
         (
@@ -199,6 +209,16 @@ fn input_schema(name: &str, required: &[&str]) -> Arc<JsonObject> {
             "pattern": "^[A-Za-z0-9._:-]+$"
         }),
     );
+    for field in ["base_sha", "head_sha"] {
+        properties.insert(
+            field.to_string(),
+            json!({
+                "type": "string",
+                "pattern": "^(?:[0-9A-Fa-f]{40}|[0-9A-Fa-f]{64})$",
+                "description": "Full Git commit ID. Partial IDs and refs are not accepted."
+            }),
+        );
+    }
     properties.insert(
         "change".to_string(),
         json!({"type": "string", "minLength": 1, "maxLength": 512}),
@@ -304,6 +324,10 @@ fn input_schema(name: &str, required: &[&str]) -> Arc<JsonObject> {
                 "evidence_id": {"type": "string", "minLength": 1, "maxLength": 256}
             }
         }}),
+    );
+    properties.insert(
+        "include_recent_previews".to_string(),
+        json!({"type": "boolean", "description": "Include up to ten recent saved T-Rex previews"}),
     );
     let applicable = tool_fields(name).unwrap_or_default();
     properties.retain(|key, _| applicable.contains(&key.as_str()));
@@ -443,9 +467,11 @@ pub(crate) fn tool_fields(name: &str) -> Option<&'static [&'static str]> {
         "history_get_evidence" => &["ids"],
         "prepare_review" => &["task", "change"],
         "resolve_evidence_scope" => &["consumer", "scope_kind", "scope_value"],
-        "qa_workspace_inspect" => &["fix_completed_at"],
+        "qa_workspace_inspect" => &["fix_completed_at", "include_recent_previews"],
         "invocation_list" => &["task_id", "skill", "state", "assessment", "offset", "limit"],
         "verification_get_receipt" => &["run_id"],
+        "verification_list_receipts" => &["base_sha", "head_sha", "limit"],
+        "verification_list_runs" => &["limit"],
         "review_list_manifests" => &["review_id", "limit", "cursor"],
         "archaeology_list_rules" => &["filter", "limit", "cursor"],
         "archaeology_list_domains" => &["limit", "cursor"],

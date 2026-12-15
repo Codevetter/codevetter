@@ -1,4 +1,5 @@
 ---
+import { firstCheck } from '@/data/first-check';
 import Layout from '@/layouts/Layout.astro';
 import Nav from '@/components/Nav.astro';
 import Footer from '@/components/Footer.astro';
@@ -19,7 +20,7 @@ const requirements: { label: string; value: string }[] = [
   { label: 'Architecture', value: 'Apple silicon (aarch64) only' },
   { label: 'macOS', value: '14 or newer' },
   { label: 'CodeVetter account', value: 'None — there is no CodeVetter service to sign in to' },
-  { label: 'Model provider', value: 'Yours to choose and pay for, governed separately' },
+  { label: 'Model provider', value: 'Only needed for AI review. The sample runs local tests.' },
   { label: 'License', value: 'MIT' },
 ];
 
@@ -52,25 +53,14 @@ const softwareAppJsonLd = {
       <h1 class="mt-3 text-3xl font-bold tracking-tight text-white">
         Download CodeVetter
       </h1>
-      <p class="mt-1 text-sm text-stone-500">
-        Local code verification for AI-written changes
+      <p class="mt-1 text-sm text-stone-300">
+        Apple silicon · macOS 14 or later
       </p>
 
-      <!-- Answer block — first prose on the page, above the fold -->
-      <section class="mt-6" aria-labelledby="desktop-not-bot">
-        <h2 id="desktop-not-bot" class="sr-only">Desktop, not a PR bot</h2>
-        <p class="text-sm leading-7 text-stone-300">
-          CodeVetter is a desktop application, not a pull-request bot. It installs
-          on your machine and verifies what a coding agent changed by running it
-          locally, before you push. The repo, diff, notes and review history stay
-          in a local database — CodeVetter has no hosted review server. Your
-          configured LLM provider receives code and prompt content only when you
-          start a review, and it is a provider you choose and contract with
-          directly. Cloud tools invert this: you push first, a vendor service
-          analyses a copy, comments come back. The difference is which vendors
-          sit in the path.
-        </p>
-      </section>
+      <p class="mt-6 text-sm leading-7 text-stone-300">
+        Run checks on your Mac before you push a change. The app includes the command-line tools.
+        You can try the example below without an account or a model key.
+      </p>
 
       <!-- Download button - points to newest release with assets (dynamic) -->
       <a
@@ -82,6 +72,75 @@ const softwareAppJsonLd = {
       >
         {publishedRelease ? `Download ${publishedRelease.tag} →` : 'Releases →'}
       </a>
+
+      <!-- Install -->
+      <section class="mt-10" aria-labelledby="install">
+        <h2 id="install" class="scroll-mt-28 text-xl font-semibold text-white">Install</h2>
+        <ol class="mt-4 space-y-3 text-sm leading-7 text-stone-300">
+          <li>
+            <span class="text-stone-500">1.</span> Download
+            <code class="rounded bg-stone-900 px-1.5 py-0.5 font-mono text-xs text-amber-400">{publishedRelease?.installer ?? installerLabel}</code>
+            from the
+            <a
+              href={publishedRelease?.url ?? currentReleaseUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="text-amber-400 hover:underline"
+            >{publishedRelease?.tag ?? 'the latest'} release</a>.
+          </li>
+          <li>
+            <span class="text-stone-500">2.</span> Open the <code class="rounded bg-stone-900 px-1.5 py-0.5 font-mono text-xs text-amber-400">.dmg</code> and drag <strong class="text-white">CodeVetter</strong> to Applications.
+          </li>
+          <li>
+            <span class="text-stone-500">3.</span> Launch the app for the desktop workspace or use its bundled CLI in Terminal.
+          </li>
+        </ol>
+      </section>
+
+      <section class="mt-8" aria-labelledby="first-check">
+        <h2 id="first-check" class="scroll-mt-28 text-xl font-semibold text-white">Run your first local check</h2>
+        <p class="mt-2 text-sm leading-7 text-stone-300">{firstCheck.setup}</p>
+        <p class="mt-3 text-sm leading-7 text-stone-300">
+          <a href={firstCheck.source} class="text-amber-400 hover:underline">Inspect first-check.mjs on GitHub ↗</a>.
+          Choose <strong>Download raw file</strong> and save it as <code>first-check.mjs</code>
+          in Downloads. Run this in Terminal with the app in Applications.
+        </p>
+        <pre class="my-3 whitespace-pre-wrap rounded-md border border-stone-800 bg-stone-900 p-4 font-mono text-sm leading-6 text-stone-100 [overflow-wrap:anywhere]"><code>{firstCheck.command}</code></pre>
+        <p class="text-sm leading-6 text-stone-400">
+          This adds the bundled CLI to PATH only for this command.
+        </p>
+        <p class="mt-3 text-sm leading-7 text-stone-300">{firstCheck.results}</p>
+        <a href={firstCheck.receipts} class="mt-2 inline-block text-sm text-amber-400 hover:underline">
+          Read the receipts on GitHub ↗
+        </a>
+      </section>
+
+      <!-- Requirements -->
+      <section class="mt-8" aria-labelledby="requirements">
+        <h2 id="requirements" class="text-xl font-semibold text-white">Requirements</h2>
+        <table class="mt-4 w-full text-sm">
+          <tbody class="divide-y divide-stone-800">
+            {requirements.map((r) => (
+              <tr>
+                <td class="py-2 pr-4 font-medium text-stone-400 align-top whitespace-nowrap">{r.label}</td>
+                <td class="py-2 text-stone-300">{r.value}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+
+      <!-- Not published -->
+      <section class="mt-8" aria-labelledby="not-published">
+        <h2 id="not-published" class="text-xl font-semibold text-white">Not published</h2>
+        <p class="mt-2 text-sm leading-7 text-stone-400">
+          Intel macOS, Windows, Linux, and Homebrew installers are
+          <strong class="text-stone-300">not</strong> currently published. There
+          is no beta channel for them and no announced date. If you need another
+          platform, the repository is public and the build path is inspectable —
+          native SwiftUI/AppKit plus Rust, in pnpm workspaces.
+        </p>
+      </section>
 
       <!-- What runs where — privacy quotes from canonical /privacy HTML -->
       <section class="mt-10" aria-labelledby="what-runs-where">
@@ -121,67 +180,8 @@ const softwareAppJsonLd = {
           telemetry, and the first launch does not phone home.
         </p>
         <p class="mt-2 text-xs leading-6 text-stone-400">
-          Say this plainly: your code <em>does</em> reach a model provider. What
-          CodeVetter removes from the path is the <em>vendor</em> — there is no
-          CodeVetter server holding your repository — and it leaves you choosing
-          and contracting with the provider directly.
-        </p>
-      </section>
-
-      <!-- Install -->
-      <section class="mt-10" aria-labelledby="install">
-        <h2 id="install" class="text-xl font-semibold text-white">Install</h2>
-        <ol class="mt-4 space-y-3 text-sm leading-7 text-stone-300">
-          <li>
-            <span class="text-stone-500">1.</span> Download
-            <code class="rounded bg-stone-900 px-1.5 py-0.5 font-mono text-xs text-amber-400">{publishedRelease?.installer ?? installerLabel}</code>
-            from the
-            <a
-              href={publishedRelease?.url ?? currentReleaseUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              class="text-amber-400 hover:underline"
-            >{publishedRelease?.tag ?? 'the latest'} release</a>
-            — the newest release that actually carries a build.
-          </li>
-          <li>
-            <span class="text-stone-500">2.</span> Open the <code class="rounded bg-stone-900 px-1.5 py-0.5 font-mono text-xs text-amber-400">.dmg</code> and drag <strong class="text-white">CodeVetter</strong> to Applications.
-          </li>
-          <li>
-            <span class="text-stone-500">3.</span> Launch it. The app is Developer ID signed and notarized, so Gatekeeper will not block it.
-          </li>
-        </ol>
-      </section>
-
-      <!-- Requirements -->
-      <section class="mt-8" aria-labelledby="requirements">
-        <h2 id="requirements" class="text-xl font-semibold text-white">Requirements</h2>
-        <table class="mt-4 w-full text-sm">
-          <tbody class="divide-y divide-stone-800">
-            {requirements.map((r) => (
-              <tr>
-                <td class="py-2 pr-4 font-medium text-stone-400 align-top whitespace-nowrap">{r.label}</td>
-                <td class="py-2 text-stone-300">{r.value}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
-
-      <!-- Not published -->
-      <section class="mt-8" aria-labelledby="not-published">
-        <h2 id="not-published" class="text-xl font-semibold text-white">Not published</h2>
-        <p class="mt-2 text-sm leading-7 text-stone-400">
-          Intel macOS, Windows, Linux, and Homebrew installers are
-          <strong class="text-stone-300">not</strong> currently published. There
-          is no beta channel for them and no announced date. If you need another
-          platform, the repository is public and the build path is inspectable —
-          native SwiftUI/AppKit plus Rust, in pnpm workspaces.
-        </p>
-        <p class="mt-2 text-xs text-stone-500">
-          Saying this near the top is deliberate. A download page that makes an
-          Intel Mac user read to the bottom to learn there is nothing for them has
-          wasted their time and earned a bounce.
+          Optional AI review needs a supported agent CLI and provider access.
+          The provider receives the selected code and prompt and may charge for the review.
         </p>
       </section>
 

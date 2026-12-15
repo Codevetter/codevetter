@@ -71,7 +71,19 @@ test('build catalog excludes noindex pages and fails for an unregistered public 
       join(root, 'missing.html'),
       '<head><link rel="canonical" href="https://codevetter.com/missing"></head>'
     );
-    await assert.rejects(finalizeLandingMarkdown(root), /Missing public Markdown renderer/);
+    await assert.rejects(
+      finalizeLandingMarkdown(root),
+      /Missing negotiated Worker route: \/missing/
+    );
+    // A negotiated report route still needs its own source renderer.
+    writeFileSync(
+      join(root, 'missing.html'),
+      '<head><link rel="canonical" href="https://codevetter.com/unpack/rails/risk-map"></head>'
+    );
+    await assert.rejects(
+      finalizeLandingMarkdown(root),
+      /Missing public Markdown renderer: \/unpack\/rails\/risk-map/
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
