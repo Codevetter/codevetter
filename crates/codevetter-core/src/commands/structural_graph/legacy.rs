@@ -32,7 +32,7 @@ pub fn snapshot_from_legacy_map(
                 .map(GraphSourceAnchor::path)
                 .collect(),
         })
-        .collect();
+        .collect::<Vec<_>>();
     let edges = graph
         .edges
         .iter()
@@ -106,7 +106,7 @@ pub fn snapshot_from_legacy_map(
         diagnostics: Vec::new(),
         communities: Vec::new(),
         files,
-        nodes,
+        nodes: nodes.into(),
         edges,
         metrics: Vec::new(),
         clone_groups: Vec::new(),

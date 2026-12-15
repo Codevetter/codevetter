@@ -56,7 +56,7 @@ fn snapshot() -> StructuralGraphSnapshot {
         diagnostics: Vec::new(),
         communities: Vec::new(),
         files: Vec::new(),
-        nodes,
+        nodes: nodes.into(),
         edges: vec![
             edge("edge:ab", "node:a", "node:b", GraphTrust::Extracted),
             edge("edge:bc", "node:b", "node:c", GraphTrust::Extracted),
@@ -362,4 +362,23 @@ fn impact_walks_reverse_callers_with_a_bound() {
     )
     .unwrap();
     assert!(downstream.affected.iter().any(|node| node.id == "node:b"));
+}
+
+#[test]
+fn warm_queries_reuse_the_fingerprint_until_nodes_change() {
+    let mut graph = snapshot();
+    prepare_search_index(&graph);
+    let key = graph
+        .nodes
+        .fingerprint(|| panic!("warm query scanned nodes again"));
+    let mut copy = graph.clone();
+    copy.nodes.reverse();
+    assert_eq!(resolve_node(&copy, "node:a").unwrap().id, "node:a");
+    assert_ne!(key, copy.nodes.fingerprint(|| unreachable!()));
+    graph.nodes[0].label = "renamed".into();
+    assert_eq!(resolve_node(&graph, "renamed").unwrap().label, "renamed");
+    assert_ne!(key, graph.nodes.fingerprint(|| unreachable!()));
+    let decoded: StructuralGraphSnapshot =
+        serde_json::from_value(serde_json::to_value(&graph).unwrap()).unwrap();
+    assert_eq!(decoded, graph);
 }

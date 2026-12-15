@@ -337,7 +337,7 @@ async fn verification_learning_mcp_receipt_stays_bounded_scoped_and_live_revocab
             ignore_fingerprint: None,
             coverage: StructuralGraphCoverage::default(),
             files: Vec::new(),
-            nodes: Vec::new(),
+            nodes: Default::default(),
             edges: Vec::new(),
             metrics: Vec::new(),
             clone_groups: Vec::new(),

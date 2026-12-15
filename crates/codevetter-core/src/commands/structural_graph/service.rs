@@ -354,7 +354,8 @@ mod tests {
                 trust: GraphTrust::Extracted,
                 origin: GraphOrigin::Syntax,
                 sources: Vec::new(),
-            }],
+            }]
+            .into(),
             edges: vec![StructuralGraphEdge {
                 id: "edge:self".to_string(),
                 from: "node:verify".to_string(),

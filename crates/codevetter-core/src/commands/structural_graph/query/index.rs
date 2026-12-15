@@ -326,7 +326,7 @@ pub(super) fn node_map(snapshot: &StructuralGraphSnapshot) -> HashMap<&str, &Str
 }
 
 pub(super) fn query_index(snapshot: &StructuralGraphSnapshot) -> Arc<StructuralGraphQueryIndex> {
-    let key = query_index_key(snapshot);
+    let key = snapshot.nodes.fingerprint(|| query_index_key(snapshot));
     let indexes = QUERY_INDEXES.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(cache) = indexes.lock() {
         if let Some(index) = cache.get(&key) {
@@ -384,7 +384,6 @@ fn query_index_key(snapshot: &StructuralGraphSnapshot) -> u64 {
     let mut hash = HASHER.get_or_init(RandomState::new).build_hasher();
     // Postings address node ordinals. Imports and compact projections can
     // share the public snapshot ID with a differently ordered node array.
-    snapshot.id.hash(&mut hash);
     snapshot.nodes.len().hash(&mut hash);
     for node in &snapshot.nodes {
         (

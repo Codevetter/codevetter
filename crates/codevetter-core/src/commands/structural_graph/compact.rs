@@ -266,7 +266,7 @@ fn decode_payload(raw: &[u8]) -> Result<CompactGraph> {
         truncated: metadata.truncated,
         cursor: metadata.source_cursor.clone(),
         ignore_fingerprint: None,
-        nodes,
+        nodes: nodes.into(),
         edges,
         diagnostics: Vec::new(),
         communities: Vec::new(),
@@ -686,7 +686,7 @@ mod tests {
         assert_eq!(opened.snapshot.repo_head, snapshot.repo_head);
         assert_eq!(opened.metadata.source_cursor, snapshot.cursor);
         let mut expected_nodes = snapshot.nodes.clone();
-        for node in &mut expected_nodes {
+        for node in expected_nodes.iter_mut() {
             for source in &mut node.sources {
                 source.excerpt = None;
             }

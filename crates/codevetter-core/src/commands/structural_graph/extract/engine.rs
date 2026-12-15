@@ -257,7 +257,7 @@ impl StructuralGraphEngine for BundledTreeSitterEngine {
             diagnostics,
             communities,
             files,
-            nodes,
+            nodes: nodes.into(),
             edges,
             metrics,
             clone_groups,
