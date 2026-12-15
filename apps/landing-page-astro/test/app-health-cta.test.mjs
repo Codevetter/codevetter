@@ -25,7 +25,11 @@ test('home and report headers link straight to the review challenge', async () =
     await readFile(new URL('src/content/codevetter.json', appRoot), 'utf8')
   );
   assert.equal(content.hero.primary.href, '/benchmark#review-challenge');
-  for (const file of ['src/pages/benchmark/optimization.astro', 'src/pages/unpack/[slug].astro']) {
+  for (const file of [
+    'src/pages/benchmark/optimization.astro',
+    'src/pages/unpack/[slug].astro',
+    'src/pages/unpack/[slug]/[section].astro',
+  ]) {
     const source = await readFile(new URL(file, appRoot), 'utf8');
     const header = source.split('</header>')[0];
     assert.match(
@@ -36,10 +40,26 @@ test('home and report headers link straight to the review challenge', async () =
   }
 });
 
+test('report sections point at the runnable local check', async () => {
+  const source = await readFile(
+    new URL('src/pages/unpack/[slug]/[section].astro', appRoot),
+    'utf8'
+  );
+  assert.ok(
+    source
+      .split('</header>')[0]
+      .includes(
+        'href="https://github.com/Codevetter/codevetter#run-your-first-local-check" data-log="verification_recipe_opened"'
+      )
+  );
+});
+
 for (const [page, event] of [
   ['/', 'benchmark_opened'],
   ['/benchmark/optimization', 'benchmark_opened'],
   ['/unpack/rails', 'benchmark_opened'],
+  ['/unpack/rails/risk-map', 'benchmark_opened'],
+  ['/unpack/rails/risk-map', 'verification_recipe_opened'],
   ['/benchmark', 'benchmark_opened'],
   ['/coding-agent-verification', 'verification_recipe_opened'],
   ['/coding-agent-verification', 'verification_proof_opened'],
