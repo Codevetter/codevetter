@@ -145,12 +145,6 @@ const softwareAppJsonLd = {
       <!-- What runs where — privacy quotes from canonical /privacy HTML -->
       <section class="mt-10" aria-labelledby="what-runs-where">
         <h2 id="what-runs-where" class="text-xl font-semibold text-white">What runs where</h2>
-        <p class="mt-2 text-xs text-stone-500">
-          Wording taken verbatim from
-          <a href="/privacy" class="text-amber-400 hover:underline">/privacy</a>
-          (last updated 2026-09-01), re-pulled and checked 2026-09-05.
-        </p>
-
         <div class="mt-4 space-y-4">
           <div>
             <p class="text-xs font-medium text-stone-400">Stays on your machine:</p>
@@ -172,12 +166,9 @@ const softwareAppJsonLd = {
         </div>
 
         <p class="mt-4 text-xs leading-6 text-stone-400">
-          Also per
-          <a href="/privacy" class="text-amber-400 hover:underline">/privacy</a>:
-          the updater checks GitHub Releases and that request carries your
-          platform string and current version (disableable in settings); provider
-          keys live in your OS keychain; there is no default crash or usage
-          telemetry, and the first launch does not phone home.
+          The updater sends your platform and current version to GitHub Releases.
+          You can disable update checks in Settings. Usage sharing depends on the build.
+          <a href="/privacy" class="text-amber-400 hover:underline">See what your version can send</a>.
         </p>
         <p class="mt-2 text-xs leading-6 text-stone-400">
           Optional AI review needs a supported agent CLI and provider access.
@@ -190,8 +181,6 @@ const softwareAppJsonLd = {
         <h2 id="updates" class="text-xl font-semibold text-white">Updates</h2>
         <p class="mt-2 text-sm leading-7 text-stone-400">
           {updateSummary}
-          <a href="/privacy" class="text-amber-400 hover:underline">/privacy</a>
-          describes the updater as checking GitHub Releases for new versions.
         </p>
       </section>
 

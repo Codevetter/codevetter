@@ -326,6 +326,20 @@ if (!fs.existsSync(privacyMarkdownFile) || !fs.existsSync(privacyHtmlFile)) {
 } else {
   const privacyMarkdown = fs.readFileSync(privacyMarkdownFile, 'utf8');
   const privacyText = htmlToText(fs.readFileSync(privacyHtmlFile, 'utf8'));
+  // Check the website section separately from the native App Health disclosure.
+  const website = privacyMarkdown.split('## Public website analytics')[1]?.split('## ')[0] ?? '';
+  for (const [name, loader] of [
+    ['PostHog', 'posthog.init('],
+    ['App Health', 'health.sassmaker.com/tracker.js'],
+    ['Microsoft Clarity', 'clarity.ms/tag/'],
+  ]) {
+    if (
+      website.includes(name) !== builtLandingHtml.includes(loader) ||
+      website.includes(name) !== exerciseHtml.includes(loader)
+    ) {
+      failures.push(`Website disclosure and landing or benchmark loaders disagree on ${name}`);
+    }
+  }
 
   // Compare only the policy body: drop the `# title` / `> Canonical page:`
   // preamble and the shared "Public product links" footer that page() appends.

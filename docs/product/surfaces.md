@@ -20,10 +20,10 @@ language, loading/empty/error treatment, and keyboard-sized click targets.
 | Runs | `PremiumInvocationRunsView.swift`, `PremiumWorkbench.swift` | Explicit skill invocation history and integrity inspection; saved verification receipts remain separate. |
 | Settings | `PremiumSettingsView.swift` | Accounts, agents, MCP, rubrics, memories, history roots, updater/about, and other configuration. |
 
-The app source lives in
-`apps/macos/CodeVetterPackage/Sources/CodeVetterFeature/`. `ContentView.swift`
-owns navigation; `PremiumPageHeader.swift` and `EvidenceStyle.swift` own the
-shared page grammar.
+The Mac app source lives in the
+[CodeVetterFeature folder](https://github.com/Codevetter/codevetter/tree/main/apps/macos/CodeVetterPackage/Sources/CodeVetterFeature).
+`ContentView.swift` controls navigation. `PremiumPageHeader.swift` and
+`EvidenceStyle.swift` define the shared page layout and styles.
 
 ## Synchronized interfaces
 
@@ -102,11 +102,15 @@ timestamps and verdicts in the connected repository. Supply either or both
 `base_sha` and `head_sha` as full Git commit IDs to find recent results for
 a selected revision or range. The filters apply before the result limit.
 Pass a listed ID to `verification_get_receipt` to read its saved evidence.
-`verification_list_runs` gives the connected repository's bounded Runs
-chronology across local checks, previews, T-Rex PR, synthetic QA, warm,
-differential, and audience verification. It returns only the run kind, time,
-and a recognized outcome. It does not return receipts, paths, identifiers,
-or participant data and does not execute any checks.
+
+Check `tools/list` for `verification_list_runs` before calling it. The v1.16.15
+source lacks this tool. Use `verification_list_receipts` for local checks there.
+In builds with run history support, `verification_list_runs` gives the connected
+repository's bounded Runs chronology across local checks, previews, T-Rex PR,
+synthetic QA, warm, differential, and audience verification. It returns only
+the run kind, time, and a recognized outcome. It excludes receipts, paths,
+identifiers, and participant data and does not execute any checks.
+
 `verification_get_receipt` exposes a bounded caller-reported summary, record
 count, and receipt digest as a separate read-only MCP sibling; use CLI `list`
 for full records. Unavailable feedback leaves the receipt readable. The sibling

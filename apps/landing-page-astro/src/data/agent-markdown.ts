@@ -101,7 +101,9 @@ ${firstCheck.command}
 
 This adds the bundled CLI to PATH only for this command. ${firstCheck.results}
 
-[Read the receipts](${firstCheck.receipts}). Optional AI review requires a supported agent CLI and provider access. Your provider may charge for reviews.`
+[Read the receipts](${firstCheck.receipts}). Optional AI review requires a supported agent CLI and provider access. Your provider may charge for reviews.
+
+Usage sharing depends on the build. [See what your version can send](https://codevetter.com/privacy).`
   ),
   faq: page(
     'CodeVetter FAQ',
