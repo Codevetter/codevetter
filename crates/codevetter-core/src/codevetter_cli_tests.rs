@@ -1054,6 +1054,31 @@ fn mcp_parser_requires_one_repository_and_at_most_one_authority_change() {
 }
 
 #[test]
+fn retention_reports_graph_packing_failure_even_after_a_successful_checkpoint() {
+    let mut receipt = SessionRetentionReceipt {
+        schema_version: "codevetter.session-retention/v1".into(),
+        generated_at: "2026-01-01T00:00:00Z".into(),
+        operation: SessionRetentionOperation::Checkpoint,
+        plan: None,
+        result: Some(serde_json::json!({
+            "checkpointed": true,
+            "graph_packing": {"archived": 1, "error": "write failed"}
+        })),
+    };
+    let message = render_human_retention(&receipt);
+    assert_eq!(
+        message.lines().next(),
+        Some("Structural graph packing failed")
+    );
+    assert!(message.contains("write failed"));
+    receipt.result = Some(serde_json::json!({"checkpointed": true}));
+    assert_eq!(
+        render_human_retention(&receipt).lines().next(),
+        Some("Session archive checkpoint complete")
+    );
+}
+
+#[test]
 fn retention_parser_separates_preview_apply_and_checkpoint_authority() {
     let cwd = Path::new("/tmp/widget");
     let CliCommand::Retention(preview) = parse_arguments(
@@ -1101,6 +1126,25 @@ fn retention_parser_separates_preview_apply_and_checkpoint_authority() {
     )
     .is_err());
     assert!(parse_arguments(["retention".into(), "--vacuum".into()], cwd).is_err());
+    assert!(parse_arguments(["retention", "--pack-graphs"].map(str::to_string), cwd).is_err());
+    assert!(parse_arguments(
+        [
+            "retention",
+            "--checkpoint",
+            "--graph-after",
+            "snapshot:fixture"
+        ]
+        .map(str::to_string),
+        cwd
+    )
+    .is_err());
+    assert!(matches!(
+        parse_arguments(
+            ["retention", "--checkpoint", "--pack-graphs", "--graph-after", "snapshot:fixture"].map(str::to_string),
+            cwd,
+        ).unwrap(),
+        CliCommand::Retention(RetentionArguments { operation: SessionRetentionOperation::Checkpoint, pack_graphs: true, graph_after: Some(cursor), .. }) if cursor == "snapshot:fixture"
+    ));
 }
 
 #[test]
