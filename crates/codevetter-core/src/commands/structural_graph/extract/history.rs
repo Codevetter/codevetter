@@ -248,7 +248,7 @@ fn finalize_historical_snapshot(
         diagnostics,
         communities,
         files,
-        nodes,
+        nodes: nodes.into(),
         edges,
         metrics,
         clone_groups,

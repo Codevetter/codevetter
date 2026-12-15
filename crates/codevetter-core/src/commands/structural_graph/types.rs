@@ -310,6 +310,61 @@ pub struct StructuralCloneGroup {
     pub exclusions: Vec<String>,
 }
 
+/// The index addresses ordered node positions. Keep its fingerprint with the
+/// vector so a warm query is constant-time and any mutable borrow invalidates it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct GraphNodes {
+    values: Vec<StructuralGraphNode>,
+    #[serde(skip)]
+    fingerprint: std::sync::OnceLock<u64>,
+}
+
+impl GraphNodes {
+    pub(super) fn fingerprint(&self, calculate: impl FnOnce() -> u64) -> u64 {
+        *self.fingerprint.get_or_init(calculate)
+    }
+}
+
+impl PartialEq for GraphNodes {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values
+    }
+}
+
+impl From<Vec<StructuralGraphNode>> for GraphNodes {
+    fn from(values: Vec<StructuralGraphNode>) -> Self {
+        Self {
+            values,
+            ..Self::default()
+        }
+    }
+}
+
+impl std::ops::Deref for GraphNodes {
+    type Target = Vec<StructuralGraphNode>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.values
+    }
+}
+
+impl std::ops::DerefMut for GraphNodes {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.fingerprint.take();
+        &mut self.values
+    }
+}
+
+impl<'a> IntoIterator for &'a GraphNodes {
+    type Item = &'a StructuralGraphNode;
+    type IntoIter = std::slice::Iter<'a, StructuralGraphNode>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct StructuralGraphSnapshot {
     pub schema_version: i64,
@@ -331,7 +386,7 @@ pub struct StructuralGraphSnapshot {
     #[serde(default)]
     pub files: Vec<StructuralGraphFileRecord>,
     #[serde(default)]
-    pub nodes: Vec<StructuralGraphNode>,
+    pub nodes: GraphNodes,
     #[serde(default)]
     pub edges: Vec<StructuralGraphEdge>,
     #[serde(default)]

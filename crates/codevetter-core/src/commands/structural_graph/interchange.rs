@@ -236,7 +236,7 @@ pub fn import_node_link_json(
             diagnostics,
             communities,
             files,
-            nodes,
+            nodes: nodes.into(),
             edges,
             metrics: Vec::new(),
             clone_groups: Vec::new(),

@@ -414,7 +414,7 @@ fn graph_fixture(repo_path: String, head: String) -> StructuralGraphSnapshot {
         diagnostics: Vec::new(),
         communities,
         files,
-        nodes,
+        nodes: nodes.into(),
         edges,
         metrics: Vec::new(),
         clone_groups: Vec::new(),

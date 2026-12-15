@@ -1074,7 +1074,8 @@ mod tests {
                 trust: GraphTrust::Extracted,
                 origin: GraphOrigin::Syntax,
                 sources: Vec::new(),
-            }],
+            }]
+            .into(),
             edges: vec![StructuralGraphEdge {
                 id: format!("edge:{label}"),
                 from: format!("node:{label}"),

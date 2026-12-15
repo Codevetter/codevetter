@@ -696,7 +696,7 @@ fn hydrate_snapshot(
     let mut sources = load_source_map(connection, &id)?;
     Ok(Some(StructuralGraphSnapshot {
         schema_version,
-        nodes: load_nodes(connection, &id, &mut sources)?,
+        nodes: load_nodes(connection, &id, &mut sources)?.into(),
         edges: load_edges(connection, &id, &mut sources)?,
         metrics: load_metrics(connection, &id)?,
         clone_groups: load_clone_groups(connection, &id)?,
@@ -740,7 +740,7 @@ fn hydrate_search_snapshot(
     let mut sources = load_node_source_map(connection, &id)?;
     Ok(Some(StructuralGraphSnapshot {
         schema_version,
-        nodes: load_nodes(connection, &id, &mut sources)?,
+        nodes: load_nodes(connection, &id, &mut sources)?.into(),
         edges: Vec::new(),
         metrics: Vec::new(),
         clone_groups: Vec::new(),
@@ -784,7 +784,7 @@ fn hydrate_interactive_snapshot(
     let mut sources = load_node_edge_source_map(connection, &id)?;
     Ok(Some(StructuralGraphSnapshot {
         schema_version,
-        nodes: load_nodes(connection, &id, &mut sources)?,
+        nodes: load_nodes(connection, &id, &mut sources)?.into(),
         edges: load_edges(connection, &id, &mut sources)?,
         metrics: Vec::new(),
         clone_groups: Vec::new(),
@@ -1541,7 +1541,8 @@ mod tests {
                 trust: GraphTrust::Extracted,
                 origin: GraphOrigin::Syntax,
                 sources: vec![source.clone()],
-            }],
+            }]
+            .into(),
             edges: vec![StructuralGraphEdge {
                 id: stable_graph_id("edge", "defines"),
                 from: "file:lib".to_string(),
