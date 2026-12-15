@@ -110,6 +110,105 @@ final class CodeVetterUITests: XCTestCase {
   }
 
   @MainActor
+  func testTestingLoadsCIWhenTheChangeIsEntered() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent("../../..").standardizedFileURL
+    let cli = root.appending(path: "crates/codevetter-core/target/debug/codevetter")
+    XCTAssertTrue(FileManager.default.isExecutableFile(atPath: cli.path))
+
+    let support = root.appending(path: "artifacts/native-checks")
+    let gitPath = try String(
+      contentsOf: support.appending(path: "ui-git-path.txt"), encoding: .utf8
+    ).trimmingCharacters(in: .whitespacesAndNewlines)
+    let git = URL(fileURLWithPath: gitPath)
+    XCTAssertTrue(FileManager.default.isExecutableFile(atPath: git.path))
+    _ = try fixtureGit(git, ["init", "-q", "-b", "main"])
+    _ = try fixtureGit(git, ["commit", "--allow-empty", "-qm", "Fixture base"])
+    _ = try fixtureGit(git, ["switch", "-qc", "candidate"])
+    _ = try fixtureGit(git, ["commit", "--allow-empty", "-qm", "Fixture head"])
+    _ = try fixtureGit(git, ["remote", "add", "origin", "https://github.com/example/automatic-ci.git"])
+    let head = try fixtureGit(git, ["rev-parse", "HEAD"])
+
+    let fixtureBin = support.appending(path: "ui-github-bin")
+    XCTAssertTrue(FileManager.default.isExecutableFile(atPath: fixtureBin.appending(path: "gh").path))
+    let mock = testingRepository.appending(path: "github-responses")
+    try FileManager.default.createDirectory(at: mock, withIntermediateDirectories: true)
+    let runs: [String: Any] = ["workflow_runs": [[
+      "id": 17, "name": "Automatically loaded CI", "path": ".github/workflows/ci.yml",
+      "head_sha": head, "event": "push", "status": "in_progress",
+      "run_attempt": 1, "created_at": "2026-12-01T00:00:00Z",
+    ]]]
+    try JSONSerialization.data(withJSONObject: runs)
+      .write(to: mock.appending(path: "runs.json"), options: .atomic)
+    let jobs = mock.appending(path: "jobs.json")
+    try writeFixtureCIJob("Automatic test job", to: jobs)
+    let app = XCUIApplication()
+    app.launchEnvironment["CODEVETTER_CLI_PATH"] = cli.path
+    app.launchEnvironment["CODEVETTER_UI_CI_FIXTURE"] = mock.path
+    app.launchEnvironment["PATH"] =
+      "\(fixtureBin.path):\(git.deletingLastPathComponent().path):/usr/bin:/bin:/usr/sbin:/sbin"
+    app.launchArguments = [
+      "--ui-test-repository", testingRepository.path, "--ui-test-section", "Testing",
+    ]
+    app.launch()
+    defer { app.terminate() }
+    dismissNativeFirstRunIfPresented(testCase: self, app: app)
+    let field = app.textFields["testing-change-input"].firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.click()
+    field.typeKey("a", modifierFlags: .command)
+    field.typeText("main..HEAD")
+    field.typeKey(.return, modifierFlags: [])
+    XCTAssertEqual(field.value as? String, "main..HEAD")
+
+    let requested = mock.appending(path: "jobs-requested")
+    let autoInspection = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      FileManager.default.fileExists(atPath: requested.path)
+    }, object: nil)
+    let firstInspection = XCTWaiter.wait(for: [autoInspection], timeout: 15)
+    if firstInspection != .completed {
+      retainNativeRuntimeEvidence(testCase: self, app: app, name: "automatic-ci-no-inspection")
+    }
+    XCTAssertEqual(firstInspection, .completed, "Entering a valid range must start CI inspection")
+
+    let scroll = app.scrollViews["testing-setup-scroll"]
+    XCTAssertTrue(scroll.exists)
+    scroll.scroll(byDeltaX: 0, deltaY: -max(220, scroll.frame.height * 0.70))
+    let initialJob = app.links.ci("Automatic test job")
+    let visible = initialJob.waitForExistence(timeout: 12)
+    retainNativeRuntimeEvidence(testCase: self, app: app, name: "automatic-ci-initial")
+    XCTAssertTrue(visible, "The automatically loaded CI job must be visible after scrolling")
+    try writeFixtureCIJob("Refreshed test job", to: jobs)
+    let refreshed = app.links.ci("Refreshed test job").waitForExistence(timeout: 36)
+    retainNativeRuntimeEvidence(testCase: self, app: app, name: "automatic-ci-refresh")
+    XCTAssertTrue(refreshed, "The job must update without a refresh click")
+  }
+
+  private func fixtureGit(_ executable: URL, _ arguments: [String]) throws -> String {
+    let process = Process()
+    let output = Pipe()
+    process.executableURL = executable
+    process.currentDirectoryURL = testingRepository
+    process.arguments = [
+      "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+      "-c", "commit.gpgsign=false",
+    ] + arguments
+    process.standardOutput = output
+    try process.run()
+    let result = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    XCTAssertEqual(process.terminationStatus, 0, arguments.joined(separator: " "))
+    return String(decoding: result, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private func writeFixtureCIJob(_ name: String, to url: URL) throws {
+    let job: [String: Any] = [
+      "id": 22, "name": name, "status": "completed", "conclusion": "success",
+    ]
+    try JSONSerialization.data(withJSONObject: ["jobs": [job]]).write(to: url, options: .atomic)
+  }
+
+  @MainActor
   func testTestingWorkspaceExposesEveryMigratedForegroundWorkbench() throws {
     let app = XCUIApplication()
     app.launchArguments = [

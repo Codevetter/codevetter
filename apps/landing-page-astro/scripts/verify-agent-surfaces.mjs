@@ -37,6 +37,30 @@ const routes = [...sitemap.matchAll(/<loc>\s*([^<]+)\s*<\/loc>/g)].map((match) =
 const routeSet = new Set(routes.map(canonicalUrl));
 const failures = [];
 
+// Question and answer URLs are public citations. Check the generated HTML and Markdown together.
+const exerciseHtml = fs.readFileSync(path.join(dist, 'benchmark.html'), 'utf8');
+const exerciseMarkdown = fs.readFileSync(path.join(dist, 'benchmark.md'), 'utf8');
+for (const [review, pr, answer] of [
+  ['3646349056', 47723, 'B'],
+  ['3650200676', 47991, 'A'],
+  ['3648135740', 47856, 'C'],
+  ['3649829225', 47923, 'A'],
+  ['3648153850', 47854, 'B'],
+]) {
+  const source = `https://github.com/github/gh-aw/pull/${pr}#discussion_r${review}`;
+  if (!exerciseHtml.includes(`href="${source}"`) || !exerciseMarkdown.includes(source))
+    failures.push(`Missing original review ${source}`);
+  for (const id of [`question-${review}`, `answer-${review}`]) {
+    if (
+      exerciseHtml.split(`id="${id}"`).length !== 2 ||
+      !exerciseMarkdown.includes(`${origin}/benchmark#${id}`)
+    )
+      failures.push(`Missing or ambiguous exercise citation ${id}`);
+  }
+  if (!exerciseMarkdown.includes(`[Answer ${answer}](${origin}/benchmark#answer-${review})`))
+    failures.push(`Unexpected answer key for review ${review}`);
+}
+
 // The Precise footer assets are shipped from Astro's public directory. Verify
 // the actual deployment bundle, not only the source tree, so a future copy or
 // build change cannot silently drop or alter its local art/font files.
@@ -430,3 +454,4 @@ console.log(
 console.log(`PASS /privacy and /privacy.md state the same claims, date, and provider list`);
 
 await import('./check-markdown-runtime.mjs');
+await import('./check-static-asset-routing.mjs');

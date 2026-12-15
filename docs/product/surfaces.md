@@ -45,6 +45,13 @@ differential verification, scenario compilation, Repo Unpack,
 settings, rubrics, memories, MCP readiness, X-Ray export, and isolated fix
 attempts. Run `codevetter --help` for the exact current contract.
 
+Use `codevetter check --agent antigravity` with an authenticated `agy` to run
+an independent Gemini review of a committed change. The executor selects
+`gemini-4-hydrogen-high` and uses a temporary workspace containing the exact
+diff. The review can read that diff and the context supplied by CodeVetter.
+File writes, shell commands, web access and MCP calls are denied for the run.
+Executable tests still run through CodeVetter's existing adapters.
+
 MCP remains read-only: it can inspect evidence and prepare bounded review
 context, but it cannot start a review, execute tests, approve a fix, alter
 settings, or publish anything.
@@ -90,6 +97,16 @@ idempotent; conflicting retries fail. At most 1,000 events attach to one run.
 The append-only ledger binds the exact stored receipt digest, repository,
 full base/head, source mode, and source input. Replaced receipts fail closed.
 Labels never rewrite the canonical receipt, change approval, or train a model.
+`verification_list_receipts` lists recent local-check IDs, source revisions,
+timestamps and verdicts in the connected repository. Supply either or both
+`base_sha` and `head_sha` as full Git commit IDs to find recent results for
+a selected revision or range. The filters apply before the result limit.
+Pass a listed ID to `verification_get_receipt` to read its saved evidence.
+`verification_list_runs` gives the connected repository's bounded Runs
+chronology across local checks, previews, T-Rex PR, synthetic QA, warm,
+differential, and audience verification. It returns only the run kind, time,
+and a recognized outcome. It does not return receipts, paths, identifiers,
+or participant data and does not execute any checks.
 `verification_get_receipt` exposes a bounded caller-reported summary, record
 count, and receipt digest as a separate read-only MCP sibling; use CLI `list`
 for full records. Unavailable feedback leaves the receipt readable. The sibling
@@ -185,6 +202,26 @@ reported as indexed. Git history is limited by available fetched history.
 Refreshing explicitly replaces a local source snapshot; a drifted local diff
 is rejected. In-process benchmark timings do not establish keyboard-to-pixel
 latency or foreground interaction qualification.
+
+### Repository checks in Testing
+
+Select a Git range or pull request to load a test plan automatically. Use
+**Run tests** to execute the plan. Matching saved runs can be reopened in Runs.
+The plan shows changed tests and tests linked to changed source, including eligible
+unchanged base-revision tests. Files without a supported test match stay uncovered.
+The local checkout must be clean and at the selected head. Tests-only runs are saved in
+Runs and skip model review and performance.
+
+Testing loads GitHub Actions runs for the selected commit and refreshes them
+while the Testing view is open. It uses authenticated GitHub CLI. The repository’s
+existing workflow events start CI in GitHub. A repository can enable **Retry failed jobs** by committing `.github/codevetter-ci.json`
+on its default branch with a test-only PR `workflow` filename. Retries apply only
+to a run associated with the selected pull request and commit.
+An optional `dispatch_workflow` filename enables **Run CI**. This separate workflow
+runs from the repository’s default branch, accepts `expected_head_sha`, and tests
+that exact checkout without write permissions, secrets, or shared caches. Use
+`CodeVetter tests ` followed by the requested SHA as its run name so Testing can
+recover manual runs. GitHub keeps the job logs.
 
 ### Verification policy
 

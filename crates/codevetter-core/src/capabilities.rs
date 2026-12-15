@@ -103,6 +103,7 @@ pub fn capability_registry() -> CapabilityRegistry {
                         Availability::Available,
                         Authority::ReadExecute,
                         &[
+                            "MCP verification_list_receipts (saved local-check IDs and verdicts, with exact Git revision filters)",
                             "MCP verification_get_receipt (read-only persisted receipt)",
                             "codevetter fix through an explicit local CLI consent boundary",
                         ],
@@ -646,7 +647,11 @@ pub fn capability_registry() -> CapabilityRegistry {
                         Authority::Read,
                         &["codevetter runs"],
                     ),
-                    projection(Availability::Unavailable, Authority::None, &[]),
+                    projection(
+                        Availability::Available,
+                        Authority::Read,
+                        &["MCP verification_list_runs (repository-scoped run metadata)"],
+                    ),
                 ),
                 &[
                     tool(
@@ -660,7 +665,7 @@ pub fn capability_registry() -> CapabilityRegistry {
                         "bundled",
                     ),
                 ],
-                "Local SQLite database; list results are bounded to at most 100 receipts.",
+                "Local SQLite database; at most 100 rows. MCP only returns run kind, normalized time, and a recognized outcome for the enabled repository. Identifiers, paths, payloads, audience responses, and free text are excluded.",
                 Qualification::Partial,
                 &[
                     "The ledger is read-only; watcher, QA, and audience workflow controls remain on their originating surfaces until those workspaces migrate.",

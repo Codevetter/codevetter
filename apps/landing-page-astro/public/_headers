@@ -1,4 +1,7 @@
 /*
+  X-Edge-Cache: WORKER-ASSETS
+  Vary: Accept, Accept-Encoding
+  Link: <https://codevetter.com/llms.txt>; rel="describedby", <https://codevetter.com/llms-full.txt>; rel="describedby", <https://codevetter.com/ai.txt>; rel="describedby"
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin

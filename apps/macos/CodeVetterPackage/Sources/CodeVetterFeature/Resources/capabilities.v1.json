@@ -31,6 +31,7 @@
           "availability": "available",
           "authority": "read_execute",
           "entrypoints": [
+            "MCP verification_list_receipts (saved local-check IDs and verdicts, with exact Git revision filters)",
             "MCP verification_get_receipt (read-only persisted receipt)",
             "codevetter fix through an explicit local CLI consent boundary"
           ]
@@ -800,9 +801,11 @@
           ]
         },
         "agent": {
-          "availability": "unavailable",
-          "authority": "none",
-          "entrypoints": []
+          "availability": "available",
+          "authority": "read",
+          "entrypoints": [
+            "MCP verification_list_runs (repository-scoped run metadata)"
+          ]
         }
       },
       "underlying_tools": [
@@ -817,7 +820,7 @@
           "requirement": "bundled"
         }
       ],
-      "data_boundary": "Local SQLite database; list results are bounded to at most 100 receipts.",
+      "data_boundary": "Local SQLite database; at most 100 rows. MCP only returns run kind, normalized time, and a recognized outcome for the enabled repository. Identifiers, paths, payloads, audience responses, and free text are excluded.",
       "qualification": "partial",
       "limitations": [
         "The ledger is read-only; watcher, QA, and audience workflow controls remain on their originating surfaces until those workspaces migrate.",

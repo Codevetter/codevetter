@@ -18,7 +18,7 @@ from telemetry import execution_context, inspect_invocation, source_context, val
 
 MAX_RECEIPT_BYTES = 2 * 1024 * 1024
 SKILLS = {"codevetter-review", "codevetter-testing", "codevetter-performance", "codevetter-evaluate"}
-COMMANDS = {"check", "scope", "qa", "trex", "warm", "differential", "scenario", "performance", "runs", "capabilities", "collect"}
+COMMANDS = {"check", "ci", "scope", "qa", "trex", "warm", "differential", "scenario", "performance", "runs", "capabilities", "collect"}
 MUTATING_OPERATIONS = {"cleanup", "discard", "accept", "reject", "save-workflow", "delete-workflow", "save-target", "delete-target"}
 STATES = {"running", "completed", "failed", "unavailable", "interrupted", "timed_out", "output_limit"}
 AGENTS = {"codex", "claude", "gemini", "other", "unknown"}
@@ -109,7 +109,11 @@ def invoke(skill, repo, command, root, cli="codevetter", timeout_seconds=1200,
         raise ValueError("pass --repo to the recorder, not the child command")
     if command.count("--operation") > 1 or any(value.startswith("--operation=") for value in command):
         raise ValueError("use one separated --operation flag")
-    if "--operation" in command:
+    if command[0] == "ci":
+        if len(command) < 2 or command[1] != "inspect":
+            raise ValueError("CI dispatch and retry require their separate explicit workflow")
+        operation = "inspect"
+    elif "--operation" in command:
         position = command.index("--operation")
         if position + 1 >= len(command):
             raise ValueError("--operation requires a value")
