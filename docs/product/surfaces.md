@@ -102,6 +102,11 @@ timestamps and verdicts in the connected repository. Supply either or both
 `base_sha` and `head_sha` as full Git commit IDs to find recent results for
 a selected revision or range. The filters apply before the result limit.
 Pass a listed ID to `verification_get_receipt` to read its saved evidence.
+`verification_list_runs` gives the connected repository's bounded Runs
+chronology across local checks, previews, T-Rex PR, synthetic QA, warm,
+differential, and audience verification. It returns only the run kind, time,
+and a recognized outcome. It does not return receipts, paths, identifiers,
+or participant data and does not execute any checks.
 `verification_get_receipt` exposes a bounded caller-reported summary, record
 count, and receipt digest as a separate read-only MCP sibling; use CLI `list`
 for full records. Unavailable feedback leaves the receipt readable. The sibling
