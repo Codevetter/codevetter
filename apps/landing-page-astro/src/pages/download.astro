@@ -62,31 +62,34 @@ const softwareAppJsonLd = {
         You can try the example below without an account or a model key.
       </p>
 
-      <!-- Download button - points to newest release with assets (dynamic) -->
-      <a
-        href={currentReleaseUrl}
-        data-log="download.release"
-        target="_blank"
-        rel="noopener noreferrer"
-        class="mt-6 inline-block rounded-md bg-amber-500 px-4 py-2 text-sm font-medium text-stone-950 hover:bg-amber-400"
-      >
-        {publishedRelease ? `Download ${publishedRelease.tag} →` : 'Releases →'}
-      </a>
+      <div class="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <a
+          href={publishedRelease?.installerUrl ?? currentReleaseUrl}
+          data-log="download.release"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-block rounded-md bg-amber-500 px-4 py-2 text-sm font-medium text-stone-950 hover:bg-amber-400"
+        >
+          {publishedRelease ? `Download ${publishedRelease.tag} →` : 'View GitHub Releases →'}
+        </a>
+        {publishedRelease && (
+          <a href={currentReleaseUrl} target="_blank" rel="noopener noreferrer" class="py-2 text-sm text-amber-400 hover:underline">
+            Release notes
+          </a>
+        )}
+      </div>
 
       <!-- Install -->
       <section class="mt-10" aria-labelledby="install">
         <h2 id="install" class="scroll-mt-28 text-xl font-semibold text-white">Install</h2>
         <ol class="mt-4 space-y-3 text-sm leading-7 text-stone-300">
           <li>
-            <span class="text-stone-500">1.</span> Download
-            <code class="rounded bg-stone-900 px-1.5 py-0.5 font-mono text-xs text-amber-400">{publishedRelease?.installer ?? installerLabel}</code>
-            from the
-            <a
-              href={publishedRelease?.url ?? currentReleaseUrl}
+            <span class="text-stone-500">1.</span> Download <code class="rounded bg-stone-900 px-1.5 py-0.5 font-mono text-xs text-amber-400">{installerLabel}</code> from <a
+              href={currentReleaseUrl}
               target="_blank"
               rel="noopener noreferrer"
               class="text-amber-400 hover:underline"
-            >{publishedRelease?.tag ?? 'the latest'} release</a>.
+            >GitHub Releases</a>.
           </li>
           <li>
             <span class="text-stone-500">2.</span> Open the <code class="rounded bg-stone-900 px-1.5 py-0.5 font-mono text-xs text-amber-400">.dmg</code> and drag <strong class="text-white">CodeVetter</strong> to Applications.

@@ -70,6 +70,37 @@ for (const asset of ['index.html', 'download.html', 'download.md']) {
   }
 }
 
+// Keep the action and its Markdown mirror honest even on an offline build.
+const downloadPage = fs.readFileSync(path.join(dist, 'download.html'), 'utf8');
+const downloadMarkdown = fs.readFileSync(path.join(dist, 'download.md'), 'utf8');
+const buttons = downloadPage.match(/<a\b[^>]*data-log="download\.release"[^>]*>[^<]*<\/a>/g) ?? [];
+const releases = 'https://github.com/Codevetter/codevetter/releases';
+const button = buttons[0] ?? '';
+const version = button.match(/Download v(\d+\.\d+\.\d+)/)?.[1];
+const action = version
+  ? `${releases}/download/v${version}/CodeVetter-${version}-arm64.dmg`
+  : releases;
+const label = version ? `Download v${version}` : 'View GitHub Releases';
+if (
+  buttons.length !== 1 ||
+  !button.includes(`href="${action}"`) ||
+  !button.includes(label) ||
+  !downloadMarkdown.includes(`[${label}](${action})`)
+)
+  failures.push(
+    'Download action must match the installer or labelled Releases fallback in Markdown'
+  );
+if (version) {
+  const notes = `${releases}/tag/v${version}`;
+  if (
+    !downloadPage.includes(`href="${notes}"`) ||
+    !downloadPage.includes('Release notes') ||
+    !downloadMarkdown.includes(`[Release notes](${notes})`)
+  ) {
+    failures.push('The direct installer must keep separate release notes');
+  }
+}
+
 // The shared header and the separate optimization CTA should open the guide in one click.
 for (const asset of ['unpack/cli.html', 'optimize.html']) {
   const html = fs.readFileSync(path.join(dist, asset), 'utf8');

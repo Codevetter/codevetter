@@ -80,14 +80,18 @@ const staticPages: Record<string, string> = {
 ${
   publishedRelease
     ? `- macOS 14 or newer on Apple Silicon: \`${publishedRelease.installer}\` (drag-to-Applications installer)${publishedRelease.updateArchive ? ` and \`${publishedRelease.updateArchive}\` (the Sparkle update archive)` : ''}, published on ${publishedRelease.tag}. Developer ID signed and notarized.`
-    : '- macOS 14 or newer on Apple Silicon: the Apple-silicon DMG attached to the newest GitHub release. Developer ID signed and notarized.'
+    : '- macOS 14 or newer on Apple Silicon. Check GitHub Releases for the Apple silicon DMG.'
 }
 
 The current public release does not contain Intel macOS, Windows, Linux, or
 Homebrew installers. The repository remains available for source inspection
 and local builds.
 
-[Open the latest release](${currentReleaseUrl}).
+${
+  publishedRelease
+    ? `[Download ${publishedRelease.tag}](${publishedRelease.installerUrl}) · [Release notes](${currentReleaseUrl})`
+    : `[View GitHub Releases](${currentReleaseUrl})`
+}
 
 ## [Run your first local check](${SITE_URL}/download#first-check)
 

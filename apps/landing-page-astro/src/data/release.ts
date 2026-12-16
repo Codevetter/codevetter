@@ -16,6 +16,7 @@ interface PublishedRelease {
   url: string;
   /** Drag-to-Applications installer, always present: a release is chosen by it. */
   installer: string;
+  installerUrl: string;
   /** Sparkle update archive, when the release publishes one. */
   updateArchive: string | null;
   /** Sparkle appcast, when the release publishes one. */
@@ -24,6 +25,8 @@ interface PublishedRelease {
 
 interface FeedAsset {
   name: string;
+  state: string;
+  size: number;
   browser_download_url: string;
 }
 
@@ -35,11 +38,27 @@ interface FeedRelease {
   assets: FeedAsset[];
 }
 
-/**
- * Newest published release that actually carries an installer. Returns `null`
- * when the feed is unreachable — an offline or rate-limited build falls back to
- * claiming nothing rather than to claiming something stale.
- */
+function verifiedInstaller(release: FeedRelease): FeedAsset | null {
+  const { tag_name: tag, html_url: page, assets } = release;
+  if (typeof tag !== 'string' || !/^v\d+\.\d+\.\d+$/.test(tag)) return null;
+  if (page !== `${RELEASES_URL}/tag/${tag}` || !Array.isArray(assets)) return null;
+  if (!assets.every((asset) => typeof asset?.name === 'string')) return null;
+  const images = assets.filter((asset) => asset.name.toLowerCase().endsWith('.dmg'));
+  if (images.length !== 1) return null;
+  const [image] = images;
+  const expected = `CodeVetter-${tag.slice(1)}-arm64.dmg`;
+  if (image.state !== 'uploaded' || !Number.isSafeInteger(image.size) || image.size <= 0)
+    return null;
+  if (
+    image.name !== expected ||
+    image.browser_download_url !== `${RELEASES_URL}/download/${tag}/${expected}`
+  )
+    return null;
+  return image;
+}
+
+// Never silently substitute an older build when the newest stable release
+// lacks one unambiguous Apple silicon installer. Fall back to Releases.
 async function resolvePublishedRelease(): Promise<PublishedRelease | null> {
   const headers: Record<string, string> = { Accept: 'application/vnd.github+json' };
   const token = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN;
@@ -60,14 +79,17 @@ async function resolvePublishedRelease(): Promise<PublishedRelease | null> {
     return null;
   }
 
+  if (!Array.isArray(feed)) return null;
   for (const release of feed) {
-    if (release.draft || release.prerelease) continue;
-    const installer = release.assets.find((asset) => asset.name.endsWith('.dmg'));
-    if (!installer) continue;
+    if (release?.draft === true || release?.prerelease === true) continue;
+    if (release?.draft !== false || release.prerelease !== false) return null;
+    const installer = verifiedInstaller(release);
+    if (!installer) return null;
     return {
       tag: release.tag_name,
       url: release.html_url,
       installer: installer.name,
+      installerUrl: installer.browser_download_url,
       updateArchive: release.assets.find((asset) => asset.name.endsWith('.zip'))?.name ?? null,
       appcastUrl:
         release.assets.find((asset) => asset.name === 'appcast.xml')?.browser_download_url ?? null,
@@ -78,7 +100,7 @@ async function resolvePublishedRelease(): Promise<PublishedRelease | null> {
 
 export const publishedRelease = await resolvePublishedRelease();
 
-/** Where "Download" and "Latest release" point. Never a release with no build. */
+/** Release notes, or the official index when a direct link cannot be verified. */
 export const currentReleaseUrl = publishedRelease?.url ?? RELEASES_URL;
 
 /** A published feed proves update availability, not installed updater behavior. */
@@ -87,9 +109,9 @@ const signedUpdateFeedAvailable = Boolean(publishedRelease?.appcastUrl);
 /** Installer filename claim. Only ever a name the release feed actually lists. */
 export const installerLabel = publishedRelease
   ? publishedRelease.installer
-  : 'the Apple-silicon macOS DMG attached to the newest release';
+  : 'the Apple silicon macOS DMG';
 
 /** Update mechanism claim, shared verbatim by /download and /download.md. */
 export const updateSummary = signedUpdateFeedAvailable
   ? 'A signed Sparkle update feed is available. In-app installation and relaunch are still being verified. To update manually, quit CodeVetter, download the latest DMG, and replace CodeVetter.app in Applications; keep your existing application data.'
-  : 'Installed copies do not update themselves yet: no published release carries the signed Sparkle appcast the in-app updater requires, so update by downloading the newest release.';
+  : 'For manual updates, check GitHub Releases for the latest Apple silicon DMG.';
