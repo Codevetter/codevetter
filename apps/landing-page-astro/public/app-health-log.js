@@ -22,7 +22,7 @@
   // Keep existing capture attribution, but let page handlers cancel navigation first.
   var handoffs = new WeakMap();
   var activations = new Set([
-    "benchmark_opened", "repo_unpack_opened", "verification_recipe_opened",
+    "download.intent", "benchmark_opened", "repo_unpack_opened", "verification_recipe_opened",
     "verification_proof_opened", "verification_install_opened", "verification_pilot_opened"
   ]);
   document.addEventListener("click", function (e) {
