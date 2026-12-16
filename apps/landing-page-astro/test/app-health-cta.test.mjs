@@ -148,3 +148,14 @@ test('newsletter markup and hosted loader require an explicit project key', asyn
   assert.match(layout, /https:\/\/sassmaker\.com\/newsletter-capture\.js\?v=precise-b0adaa67/u);
   assert.doesNotMatch(`${footer}\n${layout}`, /pk_(?:example|test)/u);
 });
+
+test('challenge finish links to the free guide section and preserves a manual share', async () => {
+  const source = await readFile(new URL('src/components/ReviewChallenge.astro', appRoot), 'utf8');
+  const summary = source.split('<div class="summary" hidden>')[1].split('</div>')[0];
+  const target = '/coding-agent-verification#use-the-loop-on-your-next-change';
+  assert.ok(summary.includes(`href="${target}"`));
+  assert.ok(summary.includes('Free install and sample report'));
+  assert.ok(!summary.includes('sassmaker.com'));
+  assert.ok(source.includes('navigator.clipboard.writeText(message)'));
+  assert.ok(source.includes('copyStatus.textContent = message'));
+});

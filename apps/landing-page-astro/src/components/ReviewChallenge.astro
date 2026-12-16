@@ -29,8 +29,12 @@ import { challenges, scoring } from '@/data/review-challenge';
   <div class="summary" hidden>
     <h3 aria-live="polite"></h3>
     <button type="button" class="share">Copy score and challenge link</button>
-    <span role="status"></span>
     <button type="button" class="retry">Try again</button>
+    <span role="status"></span>
+    <p class="follow-up">
+      Ready to check your own changes?
+      <a href="/coding-agent-verification#use-the-loop-on-your-next-change">Free install and sample report →</a>
+    </p>
   </div>
   <div class="key" id="review-key">
     <h3>Answer key and sources</h3>
@@ -98,16 +102,20 @@ import { challenges, scoring } from '@/data/review-challenge';
     });
   });
   const copyStatus = summary.querySelector('span')!;
+  let copyAttempt = 0;
   summary.querySelector('.share')!.addEventListener('click', async () => {
     const url = 'https://codevetter.com/benchmark#review-challenge';
+    const attempt = ++copyAttempt;
+    const message = `I scored ${score}/${cases.length} on CodeVetter’s review challenge. Which checks would you run? ${url}`;
     try {
-      await navigator.clipboard.writeText(`I scored ${score}/${cases.length} on CodeVetter’s review challenge. Which checks would you run? ${url}`);
-      copyStatus.textContent = 'Copied.';
+      await navigator.clipboard.writeText(message);
+      if (attempt === copyAttempt) copyStatus.textContent = 'Copied.';
     } catch {
-      copyStatus.textContent = url;
+      if (attempt === copyAttempt) copyStatus.textContent = message;
     }
   });
   summary.querySelector('.retry')!.addEventListener('click', () => {
+    copyAttempt++;
     copyStatus.textContent = '';
     score = 0;
     summary.hidden = true;
@@ -143,6 +151,9 @@ import { challenges, scoring } from '@/data/review-challenge';
   a:hover, .next:hover, .retry:hover, .share:hover { text-decoration: underline; }
   .feedback a { display: block; width: fit-content; }
   .summary { display: flex; align-items: baseline; gap: 0 1rem; flex-wrap: wrap; overflow-wrap: anywhere; }
+  .summary [role="status"]:not(:empty) { flex-basis: 100%; user-select: all; }
+  .follow-up { display: flex; flex-basis: 100%; flex-wrap: wrap; align-items: center; column-gap: .5rem; margin-top: .75rem; }
+  .follow-up a { display: inline-flex; align-items: center; min-height: 44px; margin: 0; }
   .key { margin: 1.25rem 0 .5rem; }
   .key, .prompt, .answer { scroll-margin-top: 7rem; }
   .key > p { margin: .35rem 0 .85rem; }
