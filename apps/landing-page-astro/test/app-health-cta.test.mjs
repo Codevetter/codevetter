@@ -153,9 +153,9 @@ test('challenge finish links to the free guide section and preserves a manual sh
   const source = await readFile(new URL('src/components/ReviewChallenge.astro', appRoot), 'utf8');
   const summary = source.split('<div class="summary" hidden>')[1].split('</div>')[0];
   const target = '/coding-agent-verification#use-the-loop-on-your-next-change';
-  assert.ok(summary.includes(`href="${target}"`));
+  const links = Array.from(summary.matchAll(/href="([^"]+)"/gu), (match) => match[1]);
+  assert.deepEqual(links, [target]);
   assert.ok(summary.includes('Free install and sample report'));
-  assert.ok(!summary.includes('sassmaker.com'));
   assert.ok(source.includes('navigator.clipboard.writeText(message)'));
   assert.ok(source.includes('copyStatus.textContent = message'));
 });
