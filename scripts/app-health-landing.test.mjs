@@ -108,6 +108,17 @@ test('one log and one tracked activation precede one navigation handoff', async 
   }
 });
 
+test('the header Download link hands off one existing action before same-tab navigation', async () => {
+  const name = 'download.intent';
+  const href = new URL('/download', 'https://codevetter.com/unpack/cli').href;
+  for (const detail of [0, 1]) {
+    const { calls, done } = activation({ name, href, event: { detail } });
+    assert.deepEqual(calls, ['log', name, 'prevent', 'handoff']);
+    await done;
+    assert.deepEqual(calls, ['log', name, 'prevent', 'handoff', href]);
+  }
+});
+
 test('native link behavior survives modifiers, opted-out links and a missing tracker API', async () => {
   for (const options of [
     ...['altKey', 'ctrlKey', 'metaKey', 'shiftKey', 'defaultPrevented'].map((key) => ({
@@ -127,6 +138,8 @@ test('native link behavior survives modifiers, opted-out links and a missing tra
     { href: 'https://codevetter.com/benchmark#other' },
     { href: 'mailto:help@example.org' },
     { tracker: { flushForNavigation: undefined } },
+    { name: 'download.intent', event: { metaKey: true } },
+    { name: 'download.intent', tracker: { flushForNavigation: undefined } },
     { name: 'download.release' },
   ]) {
     const { calls, done } = activation(options);
