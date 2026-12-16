@@ -61,6 +61,14 @@ test('only the verification guide follows the free install with a separate pilot
     .split("'/verify-ai-generated-code': {")[0];
   const destination =
     'https://sassmaker.com/?utm_source=codevetter&utm_medium=referral&utm_campaign=verification_pilot#commission-title';
+  const shortcut = '#use-the-loop-on-your-next-change';
+  assert.ok(
+    guide.includes(
+      `[Free install and sample report](https://codevetter.com/coding-agent-verification${shortcut})`
+    )
+  );
+  assert.ok(guide.includes(`<a href="${shortcut}">Free install and sample report</a>`));
+  assert.equal(guide.split('Read a sample report').length, 3);
   assert.ok(guide.includes('[install CodeVetter](/download).'));
   assert.ok(guide.includes('verification_install_opened'));
   assert.ok(guide.includes(`verification pilot](${destination})`));

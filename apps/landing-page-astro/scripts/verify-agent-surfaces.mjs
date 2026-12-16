@@ -101,6 +101,22 @@ if (version) {
   }
 }
 
+// Only the existing guide links to the optional service. Keep the internal jump untracked.
+const guide = fs.readFileSync(path.join(dist, 'coding-agent-verification.html'), 'utf8');
+const shortcut = guide.indexOf('href="#use-the-loop-on-your-next-change"');
+const target = guide.indexOf('id="use-the-loop-on-your-next-change"');
+const install = guide.indexOf('data-log="verification_install_opened"');
+const pilot = guide.indexOf('data-log="verification_pilot_opened"');
+if (
+  shortcut < 0 ||
+  target <= shortcut ||
+  install <= target ||
+  pilot <= install ||
+  guide.match(/data-log="verification_pilot_opened"/g)?.length !== 1
+) {
+  failures.push('Guide shortcut must reach the free install before the optional pilot');
+}
+
 // The shared header and the separate optimization CTA should open the guide in one click.
 for (const asset of ['unpack/cli.html', 'optimize.html']) {
   const html = fs.readFileSync(path.join(dist, asset), 'utf8');
