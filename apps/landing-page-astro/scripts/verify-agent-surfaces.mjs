@@ -45,7 +45,12 @@ for (const asset of ['index.html', 'download.html', 'download.md']) {
   if (!content.includes(firstCommand))
     failures.push(`Missing bundled first-check command in ${asset}`);
   if (asset === 'index.html') {
-    if (!content.includes('href="/download#install"')) failures.push('Missing installation link');
+    const installSection = content.match(
+      /<section\b[^>]*\bid="download"[^>]*>([\s\S]*?)<\/section>/g
+    );
+    if (installSection?.length !== 1 || !installSection[0].includes('href="/download#install"')) {
+      failures.push('Legacy /#download must lead to the installation action');
+    }
     continue;
   }
   for (const expected of [
@@ -62,6 +67,22 @@ for (const asset of ['index.html', 'download.html', 'download.md']) {
     )
   ) {
     failures.push(`Missing pinned sample in ${asset}`);
+  }
+}
+
+// The shared header and the separate optimization CTA should open the guide in one click.
+for (const asset of ['unpack/cli.html', 'optimize.html']) {
+  const html = fs.readFileSync(path.join(dist, asset), 'utf8');
+  const links = html.match(/<a\b[^>]*>/g) ?? [];
+  const intents = links.filter((link) => link.includes('data-log="download.intent"'));
+  if (intents.length !== 1 || !intents[0].includes('href="/download"')) {
+    failures.push(`Missing direct download.intent link in ${asset}`);
+  }
+  if (
+    asset === 'optimize.html' &&
+    !/<a\b[^>]*href="\/download"[^>]*>\s*Download CodeVetter\s*<\/a>/.test(html)
+  ) {
+    failures.push('The optimization download action must open /download');
   }
 }
 
