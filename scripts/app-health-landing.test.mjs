@@ -99,6 +99,7 @@ test('one log and one tracked activation precede one navigation handoff', async 
     'verification_proof_opened',
     'benchmark_opened',
     'repo_unpack_opened',
+    'repo_unpack_scan_guide_opened',
     'verification_install_opened',
   ]) {
     const { calls, done } = activation({ name });
