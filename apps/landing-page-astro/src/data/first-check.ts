@@ -1,3 +1,12 @@
+export const repoUnpack = {
+  setup:
+    'Open Terminal in the root folder of a Git repository. This scan saves a snapshot on your Mac without running tests or calling an AI model.',
+  command:
+    '/Applications/CodeVetter.app/Contents/MacOS/codevetter unpack --operation scan --repo . --json',
+  result:
+    'In the JSON output, look under inventory for files_scanned, languages and entrypoints. Use the suggested entry points to decide which files to read first.',
+};
+
 // Keep the example reviewable at the same revision a reader downloads.
 export const firstCheck = {
   source:
