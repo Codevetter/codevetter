@@ -51,7 +51,10 @@ test('Repo Unpack reports lead to the same local scan in HTML and Markdown', asy
   const [overview, download, markdown, example] = await Promise.all(
     files.map((file) => readFile(new URL(file, appRoot), 'utf8'))
   );
-  assert.match(overview, /href="\/download#repo-unpack">Run Repo Unpack/u);
+  assert.match(
+    overview,
+    /href="\/download#repo-unpack" data-log="repo_unpack_scan_guide_opened">Run Repo Unpack/u
+  );
   assert.match(download, /id="repo-unpack"[\s\S]*?<code>\{repoUnpack.command\}<\/code>/u);
   assert.ok(download.includes('href="#repo-unpack"'));
   assert.match(markdown, /const unpackBody =[\s\S]*?\/download#repo-unpack/u);
@@ -110,6 +113,7 @@ for (const [page, event] of [
   ['/', 'benchmark_opened'],
   ['/benchmark/optimization', 'benchmark_opened'],
   ['/unpack/rails', 'benchmark_opened'],
+  ['/unpack/cli', 'repo_unpack_scan_guide_opened'],
   ['/unpack/rails/risk-map', 'benchmark_opened'],
   ['/unpack/rails/risk-map', 'verification_recipe_opened'],
   ['/benchmark', 'benchmark_opened'],
