@@ -41,6 +41,28 @@ test('home and report headers link straight to the review challenge', async () =
   }
 });
 
+test('Repo Unpack reports lead to the same local scan in HTML and Markdown', async () => {
+  const files = [
+    'src/pages/unpack/[slug].astro',
+    'src/pages/download.astro',
+    'src/data/agent-markdown.ts',
+    'src/data/first-check.ts',
+  ];
+  const [overview, download, markdown, example] = await Promise.all(
+    files.map((file) => readFile(new URL(file, appRoot), 'utf8'))
+  );
+  assert.match(overview, /href="\/download#repo-unpack">Run Repo Unpack/u);
+  assert.match(download, /id="repo-unpack"[\s\S]*?<code>\{repoUnpack.command\}<\/code>/u);
+  assert.ok(download.includes('href="#repo-unpack"'));
+  assert.match(markdown, /const unpackBody =[\s\S]*?\/download#repo-unpack/u);
+  assert.ok(markdown.includes('${repoUnpack.command}'));
+  assert.ok(
+    example.includes(
+      '/Applications/CodeVetter.app/Contents/MacOS/codevetter unpack --operation scan --repo . --json'
+    )
+  );
+});
+
 test('report sections point at the runnable local check', async () => {
   const source = await readFile(
     new URL('src/pages/unpack/[slug]/[section].astro', appRoot),

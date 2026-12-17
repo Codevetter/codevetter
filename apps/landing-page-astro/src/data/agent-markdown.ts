@@ -1,4 +1,4 @@
-import { firstCheck } from './first-check';
+import { firstCheck, repoUnpack } from './first-check';
 import { reviewMarkdown } from './review-challenge';
 import benchmark from '@/../public/benchmark/codevetter-benchmark-v1.json';
 import results from '@/data/benchmark-results.json';
@@ -106,6 +106,16 @@ ${firstCheck.command}
 This adds the bundled CLI to PATH only for this command. ${firstCheck.results}
 
 [Read the receipts](${firstCheck.receipts}). Optional AI review requires a supported agent CLI and provider access. Your provider may charge for reviews.
+
+## [Run Repo Unpack on your own repository](${SITE_URL}/download#repo-unpack)
+
+Install CodeVetter in Applications on an Apple silicon Mac with macOS 14 or later. ${repoUnpack.setup}
+
+\`\`\`sh
+${repoUnpack.command}
+\`\`\`
+
+${repoUnpack.result}
 
 Usage sharing depends on the build. [See what your version can send](https://codevetter.com/privacy).`
   ),
@@ -471,7 +481,9 @@ const unpackBody = (report: UnpackReport, guide: ReturnType<typeof railsGuide>) 
   lines.push(
     '',
     `Source repository: https://github.com/${report.repo}`,
-    `Full evidence corpus: https://github.com/Codevetter/codevetter/tree/main/benchmarks/repo-unpacks/${report.slug}.json`
+    `Full evidence corpus: https://github.com/Codevetter/codevetter/tree/main/benchmarks/repo-unpacks/${report.slug}.json`,
+    '',
+    `[Run Repo Unpack on your own repository](${SITE_URL}/download#repo-unpack)`
   );
   return lines.join('\n');
 };
