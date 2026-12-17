@@ -55,7 +55,7 @@ test('Repo Unpack reports lead to the same local scan in HTML and Markdown', asy
   assert.match(download, /id="repo-unpack"[\s\S]*?<code>\{repoUnpack.command\}<\/code>/u);
   assert.ok(download.includes('href="#repo-unpack"'));
   assert.match(markdown, /const unpackBody =[\s\S]*?\/download#repo-unpack/u);
-  assert.ok(markdown.includes('${repoUnpack.command}'));
+  assert.match(markdown, /\$\{repoUnpack\.command\}/u);
   assert.ok(
     example.includes(
       '/Applications/CodeVetter.app/Contents/MacOS/codevetter unpack --operation scan --repo . --json'
