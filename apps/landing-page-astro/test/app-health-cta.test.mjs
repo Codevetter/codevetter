@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
 import vm from 'node:vm';
 
@@ -147,4 +148,59 @@ test('newsletter markup and hosted loader require an explicit project key', asyn
   assert.match(layout, /\{newsletterProjectKey && \(/u);
   assert.match(layout, /https:\/\/sassmaker\.com\/newsletter-capture\.js\?v=precise-b0adaa67/u);
   assert.doesNotMatch(`${footer}\n${layout}`, /pk_(?:example|test)/u);
+});
+
+test('challenge finish links to the free guide section', async () => {
+  const source = await readFile(new URL('src/components/ReviewChallenge.astro', appRoot), 'utf8');
+  const summary = source.split('<div class="summary" hidden>')[1].split('</div>')[0];
+  const target = '/coding-agent-verification#use-the-loop-on-your-next-change';
+  const links = Array.from(summary.matchAll(/href="([^"]+)"/gu), (match) => match[1]);
+  assert.deepEqual(links, [target]);
+  assert.ok(summary.includes('Free install and sample report'));
+});
+
+test('a late clipboard rejection cannot overwrite the next challenge result', async () => {
+  const source = await readFile(new URL('src/components/ReviewChallenge.astro', appRoot), 'utf8');
+  const script = source.split('<script>')[1].split('</script>')[0];
+  const handlers = new Map();
+  const status = { textContent: '' };
+  const summary = {
+    querySelector(selector) {
+      if (selector === 'span') return status;
+      return { addEventListener: (_, handler) => handlers.set(selector, handler) };
+    },
+  };
+  const cases = Array.from({ length: 5 }, () => ({
+    dataset: { answer: '0' },
+    querySelectorAll: () => [],
+    querySelector: () => ({ focus() {}, addEventListener() {} }),
+  }));
+  const challenge = {
+    querySelector: () => summary,
+    querySelectorAll: (selector) => (selector === '.case' ? cases : []),
+  };
+  const pending = [];
+  const context = vm.createContext({
+    document: { querySelector: () => challenge },
+    navigator: {
+      clipboard: {
+        writeText: (text) => new Promise((_, reject) => pending.push({ text, reject })),
+      },
+    },
+  });
+  vm.runInContext(stripTypeScriptTypes(script), context);
+  vm.runInContext('score = 5', context);
+  const oldCopy = handlers.get('.share')();
+  handlers.get('.retry')();
+  pending[0].reject(new Error('late'));
+  await oldCopy;
+  assert.match(pending[0].text, /5\/5/u);
+  assert.equal(status.textContent, '');
+
+  const currentCopy = handlers.get('.share')();
+  pending[1].reject(new Error('denied'));
+  await currentCopy;
+  assert.match(status.textContent, /0\/5/u);
+  assert.ok(status.textContent.endsWith('https://codevetter.com/benchmark#review-challenge'));
+  assert.equal(status.textContent, pending[1].text);
 });
