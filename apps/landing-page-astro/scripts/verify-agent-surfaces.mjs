@@ -73,6 +73,18 @@ for (const asset of ['index.html', 'download.html', 'download.md']) {
 // Keep the action and its Markdown mirror honest even on an offline build.
 const downloadPage = fs.readFileSync(path.join(dist, 'download.html'), 'utf8');
 const downloadMarkdown = fs.readFileSync(path.join(dist, 'download.md'), 'utf8');
+const samplePath = '/examples/first-check.mjs';
+const sample = fs.readFileSync(path.join(dist, samplePath));
+if (
+  createHash('sha256').update(sample).digest('hex') !==
+    '117d7efbd3e6dc72a9e4a9e1788288f24ee2d7dabd775d454053e8d2153dd1b3' ||
+  !sample.equals(fs.readFileSync(path.join(appRoot, '../..', samplePath))) ||
+  !decodeEntities(downloadPage).includes(`<code>${sample.toString()}</code>`) ||
+  !downloadPage.includes('href="/examples/first-check.mjs" download="first-check.mjs"') ||
+  !downloadMarkdown.includes(`](${origin}${samplePath})`)
+) {
+  failures.push('Verify the sample preview, download and Markdown against the pinned GitHub source');
+}
 const buttons = downloadPage.match(/<a\b[^>]*data-log="download\.release"[^>]*>[^<]*<\/a>/g) ?? [];
 const releases = 'https://github.com/Codevetter/codevetter/releases';
 const button = buttons[0] ?? '';

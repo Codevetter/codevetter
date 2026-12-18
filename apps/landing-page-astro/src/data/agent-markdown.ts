@@ -97,7 +97,7 @@ ${
 
 Drag CodeVetter.app into Applications. ${firstCheck.setup}
 
-[Inspect first-check.mjs](${firstCheck.source}), choose Download raw file on GitHub, and save it as first-check.mjs in Downloads. Run the following command in Terminal.
+[Inspect first-check.mjs](${firstCheck.source}), then [save first-check.mjs](${SITE_URL}/examples/first-check.mjs) in Downloads. Run the following command in Terminal.
 
 \`\`\`sh
 ${firstCheck.command}
