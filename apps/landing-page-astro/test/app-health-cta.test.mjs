@@ -230,3 +230,19 @@ test('a late clipboard rejection cannot overwrite the next challenge result', as
   assert.ok(status.textContent.endsWith('https://codevetter.com/benchmark#review-challenge'));
   assert.equal(status.textContent, pending[1].text);
 });
+
+test('home and contact link to the optional SaaS Maker sample alongside free support', async () => {
+  const content = JSON.parse(
+    await readFile(new URL('src/content/codevetter.json', appRoot), 'utf8')
+  );
+  const links = content.footer.groups.find((group) => group.title === 'Connect').links;
+  const sample = links.find((link) => link.label === 'Verification sample');
+  const destination =
+    'https://sassmaker.com/?utm_source=codevetter&utm_medium=referral&utm_campaign=verification_pilot';
+  assert.equal(sample?.href, destination + '&utm_content=home_footer#commission-title');
+  assert.ok(links.some((link) => link.href === '/contact'));
+  const contact = await readFile(new URL('src/pages/contact.astro', appRoot), 'utf8');
+  assert.ok(contact.includes(destination + '&utm_content=contact#commission-title'));
+  assert.match(contact, /\$500 USD/);
+  assert.match(contact, /https:\/\/github.com\/Codevetter\/codevetter\/issues/);
+});

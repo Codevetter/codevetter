@@ -23,6 +23,11 @@ Engineers evaluating or shipping coding-agent changes who need executable eviden
 - Optional provider-backed review sends selected context directly to the provider configured by the user
 - No CodeVetter checkout, paid API, hosted verification service, or team subscription
 
+## Optional verification pilot
+
+SaaS Maker offers a separate $500 USD pilot for one TypeScript or Node.js workflow.
+[Read the sample report and scope](https://sassmaker.com/?utm_source=codevetter&utm_medium=referral&utm_campaign=verification_pilot&utm_content=home_markdown#commission-title) before sharing a description. Keep code, credentials and customer data private.
+
 ## Agent entrypoints
 
 - https://codevetter.com/llms.txt
