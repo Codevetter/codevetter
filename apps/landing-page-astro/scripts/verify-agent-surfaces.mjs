@@ -83,7 +83,7 @@ if (
   !downloadPage.includes('href="/examples/first-check.mjs" download="first-check.mjs"') ||
   !downloadMarkdown.includes(`](${origin}${samplePath})`)
 ) {
-  failures.push('Verify the sample preview, download and Markdown against the pinned GitHub source');
+  failures.push('Check the preview and download links against the pinned source');
 }
 const buttons = downloadPage.match(/<a\b[^>]*data-log="download\.release"[^>]*>[^<]*<\/a>/g) ?? [];
 const releases = 'https://github.com/Codevetter/codevetter/releases';
