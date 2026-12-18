@@ -264,6 +264,11 @@ CodeVetter maintains a public benchmark of reproducible verification cases, a sc
 
 sarthakagrawal@agentmail.to
 
+## Optional verification pilot
+
+SaaS Maker offers a separate $500 USD pilot for one TypeScript or Node.js workflow.
+[Read the sample report and scope](https://sassmaker.com/?utm_source=codevetter&utm_medium=referral&utm_campaign=verification_pilot&utm_content=contact_markdown#commission-title) before sharing a description. Keep code, credentials and customer data private.
+
 ## Social
 
 - @sarthakcodes on X
