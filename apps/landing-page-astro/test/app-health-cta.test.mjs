@@ -74,10 +74,17 @@ test('report sections point at the runnable local check', async () => {
   assert.ok(
     source
       .split('</header>')[0]
-      .includes(
-        'href="https://github.com/Codevetter/codevetter#run-your-first-local-check" data-log="verification_recipe_opened"'
-      )
+      .includes('href="/download#first-check" data-log="verification_recipe_opened"')
   );
+  const markdown = await readFile(new URL('src/data/agent-markdown.ts', appRoot), 'utf8');
+  assert.ok(
+    markdown.includes(
+      '[Reproduce a failing test on your Mac](https://codevetter.com/download#first-check)'
+    )
+  );
+  const download = await readFile(new URL('src/pages/download.astro', appRoot), 'utf8');
+  assert.match(download, /<h2 id="first-check"/);
+  assert.ok(download.includes('download="first-check.mjs"'));
 });
 
 test('only the verification guide follows the free install with a separate pilot', async () => {
