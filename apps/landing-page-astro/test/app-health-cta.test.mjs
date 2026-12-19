@@ -102,6 +102,17 @@ test('only the verification guide follows the free install with a separate pilot
   );
   assert.ok(guide.includes(`<a href="${shortcut}">Free install and sample report</a>`));
   assert.equal(guide.split('Read a sample report').length, 3);
+  const example = 'Run a failing test and its fix on your Mac';
+  assert.ok(guide.includes(`[${example}](https://codevetter.com/download#first-check)`));
+  assert.ok(
+    guide.includes(
+      `<a href="/download#first-check" data-log="verification_recipe_opened">${example}</a>`
+    )
+  );
+  assert.equal(
+    guide.match(/\[corpus guide\]\(([^)]+)\)/u)?.[1],
+    'https://codevetter.com/docs/development/agent-task-corpus'
+  );
   assert.ok(guide.includes('[install CodeVetter](/download).'));
   assert.ok(guide.includes('verification_install_opened'));
   assert.ok(guide.includes(`verification pilot](${destination})`));
