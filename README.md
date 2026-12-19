@@ -30,6 +30,10 @@ codevetter check --range 'HEAD^..HEAD' --tests-only --agent codex \
 
 `--tests-only` skips the reviewer and performance checks. Exit 0 means `passed_with_limits` for the selected tests. Inspect the verdict and evidence on a nonzero exit. A missing or inconclusive check does not establish a regression.
 
+**What does a verification report look like?** In a replay of an Anime List routing fix, 10 of 17 middleware tests passed before the change and all 17 passed afterward. Browser behavior and deployment still needed separate checks.
+
+[Read the sample report on SaaS Maker](https://sassmaker.com/?utm_source=codevetter&utm_medium=referral&utm_campaign=verification_pilot&utm_content=github_readme#commission-title). The optional $500 USD pilot covers one TypeScript/Node.js workflow. AI agents run the checks and write the report. CodeVetter’s local checks remain free.
+
 ## How it differs
 
 | | CodeVetter | Hosted AI reviewers (CodeRabbit, Greptile) | Merge-gate tools (Verdict, PatchDrill, ProofGate) | LLM-as-judge review |
