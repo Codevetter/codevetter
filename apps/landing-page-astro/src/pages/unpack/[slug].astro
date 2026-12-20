@@ -1,7 +1,7 @@
 ---
 import Footer from '@/components/Footer.astro';
 import Nav from '@/components/Nav.astro';
-import { railsGuide } from '@/data/rails-guide';
+import { unpackGuide } from '@/data/unpack-guide';
 import reports from '@/data/unpack-reports.json';
 import Layout from '@/layouts/Layout.astro';
 
@@ -10,7 +10,7 @@ export function getStaticPaths() {
 }
 
 const { report } = Astro.props;
-const guide = railsGuide(report);
+const guide = unpackGuide(report);
 ---
 
 <Layout
@@ -23,7 +23,7 @@ const guide = railsGuide(report);
     <a class="back" href="/unpack">← All unpacks</a>
     <header>
       <div class="eyebrow">CodeVetter · Repo Unpack evidence</div>
-      <h1>{guide ? 'Ruby on Rails internals' : report.repo}</h1>
+      <h1>{guide?.heading ?? report.repo}</h1>
       {guide && (
         <p class="lead">
           {guide.steps.map((step) => (

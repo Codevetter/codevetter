@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { railsGuide } from '../src/data/rails-guide.ts';
+import { railsGuide } from '../src/data/unpack-guide.ts';
 import reports from '../src/data/unpack-reports.json' with { type: 'json' };
 
 const rails = reports.find((report) => report.slug === 'rails');
