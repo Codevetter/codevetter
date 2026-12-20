@@ -3,7 +3,7 @@ import { reviewMarkdown } from './review-challenge';
 import benchmark from '@/../public/benchmark/codevetter-benchmark-v1.json';
 import results from '@/data/benchmark-results.json';
 import examples from '@/data/xray-examples.json';
-import { railsGuide } from '@/data/rails-guide';
+import { unpackGuide } from '@/data/unpack-guide';
 import unpackReports from '@/data/unpack-reports.json';
 import unpackPairs from '@/data/unpack-pairs.json';
 import docsIndexSource from '../../../../docs/index.md?raw';
@@ -395,7 +395,7 @@ function unpackClaimMarkdown(report: UnpackReport, claim: UnpackClaim): string {
   return `- ${claim.claim}${claim.kind === 'inference' ? ' (inferred)' : ''}${sources ? ` — ${sources}` : ''}`;
 }
 
-const unpackBody = (report: UnpackReport, guide: ReturnType<typeof railsGuide>) => {
+const unpackBody = (report: UnpackReport, guide: ReturnType<typeof unpackGuide>) => {
   const lines = [
     ...(guide
       ? [
@@ -513,7 +513,7 @@ const SECTION_MD_TITLES: Record<string, string> = {
 };
 
 for (const report of unpackReports) {
-  const guide = railsGuide(report);
+  const guide = unpackGuide(report);
   staticPages[`unpack/${report.slug}`] = page(
     guide?.title ?? `${report.repo} — codebase unpack`,
     `/unpack/${report.slug}`,

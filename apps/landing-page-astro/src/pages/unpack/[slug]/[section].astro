@@ -1,6 +1,6 @@
 ---
 import Layout from '@/layouts/Layout.astro';
-import { railsGuide } from '@/data/rails-guide';
+import { unpackGuide } from '@/data/unpack-guide';
 import reports from '@/data/unpack-reports.json';
 import SECTION_TITLES from '@/data/unpack-sections.json';
 
@@ -21,7 +21,7 @@ export function getStaticPaths() {
 }
 
 const { report, section, sectionKey, title } = Astro.props;
-const steps = sectionKey === 'behavior_traces' ? railsGuide(report)?.steps : undefined;
+const steps = sectionKey === 'behavior_traces' ? unpackGuide(report)?.steps : undefined;
 ---
 
 <Layout
