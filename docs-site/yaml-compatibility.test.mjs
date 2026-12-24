@@ -58,3 +58,11 @@ test('the YAML CLI reports invalid input and unknown options', () => {
   assert.equal(unknown.status, 2, unknown.stderr);
   assert.match(unknown.stderr, /unrecognized arguments/i);
 });
+
+test('the docs Markdown parser keeps text after the final HTML element', async () => {
+  const mdx = createRequire(require.resolve('@astrojs/mdx'));
+  const rehype = createRequire(mdx.resolve('rehype-raw'));
+  const { raw } = await import(rehype.resolve('hast-util-raw'));
+  const root = raw({ type: 'root', children: [{ type: 'raw', value: '<p>Intro</p>hello world' }] });
+  assert.equal(root.children.at(-1).value, 'hello world');
+});
