@@ -1,8 +1,5 @@
 export type InspirationCategory =
-  | 'Verification'
-  | 'Code context'
-  | 'Agent workflows'
-  | 'Building blocks';
+  'Verification' | 'Code context' | 'Agent workflows' | 'Building blocks';
 type InspirationRelation = 'In the product' | 'Design reference' | 'Research reference';
 
 export interface Inspiration {
