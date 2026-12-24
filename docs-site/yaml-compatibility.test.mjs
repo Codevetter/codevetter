@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 
-const require = createRequire(import.meta.url);
+const require = createRequire(import.meta.resolve('blume'));
 const matter = require('gray-matter');
 const yamlRequire = createRequire(require.resolve('gray-matter'));
 const yaml = yamlRequire('js-yaml');

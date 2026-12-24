@@ -1,7 +1,15 @@
 #!/usr/bin/env node
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -87,6 +95,10 @@ function baselineComplexity(paths) {
 }
 
 function copyConfig(directory) {
+  // The baseline must resolve the same relative presets as the current checkout.
+  cpSync(path.join(repositoryRoot, 'config/biome'), path.join(directory, 'config/biome'), {
+    recursive: true,
+  });
   for (const file of ['.gitignore', 'biome.json', 'biome.code-health.json']) {
     writeFileSync(path.join(directory, file), readFileSync(path.join(repositoryRoot, file)));
   }
